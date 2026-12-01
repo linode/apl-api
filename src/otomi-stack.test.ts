@@ -51,6 +51,18 @@ jest.mock('src/utils/userUtils', () => {
 
 const mockListUserSecretsFromK8s = jest.fn().mockResolvedValue([])
 const mockGetUserSecretFromK8s = jest.fn().mockResolvedValue(undefined)
+const mockReadUserSecretsFromK8s = jest.fn().mockResolvedValue([])
+const mockGiteaClient = {
+  listUsers: jest.fn(),
+  listUserRepos: jest.fn(),
+  deleteUser: jest.fn(),
+}
+const mockCreateGiteaAdminClient = jest.fn(() => mockGiteaClient)
+jest.mock('./utils/giteaUtils', () => ({
+  ...jest.requireActual('./utils/giteaUtils'),
+  createGiteaAdminClient: (...args: any[]) => mockCreateGiteaAdminClient(...(args as [])),
+}))
+
 jest.mock('./k8s-operations', () => {
   const originalModule = jest.requireActual('./k8s-operations')
   return {
@@ -58,6 +70,7 @@ jest.mock('./k8s-operations', () => {
     ...originalModule,
     listUserSecretsFromK8s: (...args: any[]) => mockListUserSecretsFromK8s(...args),
     getUserSecretFromK8s: (...args: any[]) => mockGetUserSecretFromK8s(...args),
+    readUserSecretsFromK8s: (...args: any[]) => mockReadUserSecretsFromK8s(...args),
     getSecretValues: jest.fn().mockResolvedValue({ adminPassword: 'test-admin-password' }),
   }
 })
@@ -1068,6 +1081,279 @@ describe('Users tests', () => {
       ).rejects.toMatchObject({ publicMessage: 'User email already exists' })
 
       expect(mockCreateDexPassword).not.toHaveBeenCalled()
+    })
+
+    describe('importKeycloakUsers', () => {
+      afterEach(() => mockReadUserSecretsFromK8s.mockReset().mockResolvedValue([]))
+
+      function userSecret(overrides: Record<string, unknown> = {}) {
+        return {
+          id: 'uuid-kc-1',
+          email: 'kc@example.com',
+          firstName: 'K',
+          lastName: 'C',
+          initialPassword: 'old-keycloak-password',
+          isPlatformAdmin: false,
+          isTeamAdmin: true,
+          teams: ['blue'],
+          ...overrides,
+        }
+      }
+
+      it('creates a Dex user with the same id, email and groups, and a new password', async () => {
+        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
+        const otomi = await getTestStack('dex')
+        createTestTeam(otomi, 'blue')
+
+        const { results } = await otomi.importKeycloakUsers()
+
+        expect(results).toHaveLength(1)
+        expect(results[0]).toMatchObject({ email: 'kc@example.com', status: 'created' })
+        const [{ initialPassword }] = results
+        expect(initialPassword).toBeDefined()
+        expect(initialPassword).not.toEqual('old-keycloak-password')
+        const [[call]] = mockCreateDexPassword.mock.calls
+        expect(call).toMatchObject({ id: 'uuid-kc-1', email: 'kc@example.com', groups: ['team-admin', 'team-blue'] })
+        expect(await bcrypt.compare(initialPassword as string, call.passwordHash)).toBe(true)
+        expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
+        expect(otomi.doDeployment).not.toHaveBeenCalled()
+      })
+
+      it('reports users already in Dex (by email) as exists and leaves them unchanged', async () => {
+        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
+        mockListDexPasswords.mockResolvedValue([dexPassword({ email: 'kc@example.com' })])
+        const otomi = await getTestStack('dex')
+
+        const { results } = await otomi.importKeycloakUsers()
+
+        expect(results).toEqual([{ email: 'kc@example.com', status: 'exists' }])
+        expect(mockCreateDexPassword).not.toHaveBeenCalled()
+        expect(mockUpdateDexPassword).not.toHaveBeenCalled()
+      })
+
+      it('skips the default platform admin, matched by email', async () => {
+        const adminEmail = process.env.DEFAULT_PLATFORM_ADMIN_EMAIL ?? 'platform-admin@dev.linode-apl.net'
+        mockReadUserSecretsFromK8s.mockResolvedValue([
+          userSecret({ id: 'some-other-id', email: adminEmail, isPlatformAdmin: true }),
+        ])
+        const otomi = await getTestStack('dex')
+
+        const { results } = await otomi.importKeycloakUsers()
+
+        expect(results[0]).toMatchObject({ email: adminEmail, status: 'skipped' })
+        expect(results[0].initialPassword).toBeUndefined()
+        expect(mockCreateDexPassword).not.toHaveBeenCalled()
+      })
+
+      it('leaves out teams that no longer exist and returns the teams given', async () => {
+        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret({ teams: ['blue', 'gone'] })])
+        const otomi = await getTestStack('dex')
+        createTestTeam(otomi, 'blue')
+
+        const { results } = await otomi.importKeycloakUsers()
+
+        expect(results[0]).toMatchObject({ status: 'created', teams: ['blue'] })
+        expect(mockCreateDexPassword.mock.calls[0][0].groups).toEqual(['team-admin', 'team-blue'])
+      })
+
+      it('reports a failing user and continues with the rest, without leaking the password', async () => {
+        mockReadUserSecretsFromK8s.mockResolvedValue([
+          userSecret({ id: 'a', email: 'a@example.com', teams: [] }),
+          userSecret({ id: 'b', email: 'b@example.com', teams: [] }),
+        ])
+        mockCreateDexPassword.mockRejectedValueOnce(new Error('dex down'))
+        const otomi = await getTestStack('dex')
+
+        const { results } = await otomi.importKeycloakUsers()
+
+        expect(results[0]).toEqual({ email: 'a@example.com', status: 'failed', reason: 'dex down' })
+        expect(results[1]).toMatchObject({ email: 'b@example.com', status: 'created' })
+      })
+
+      it('creates no duplicates when run twice', async () => {
+        const dexStore: any[] = []
+        mockListDexPasswords.mockImplementation(async () => [...dexStore])
+        mockCreateDexPassword.mockImplementation(async (input: any) => {
+          dexStore.push(dexPassword({ userId: input.id, email: input.email, groups: input.groups }))
+        })
+        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret({ teams: [] })])
+        const otomi = await getTestStack('dex')
+
+        await otomi.importKeycloakUsers()
+        const { results } = await otomi.importKeycloakUsers()
+
+        expect(results).toEqual([{ email: 'kc@example.com', status: 'exists' }])
+        expect(dexStore).toHaveLength(1)
+        mockCreateDexPassword.mockReset().mockResolvedValue(undefined)
+      })
+
+      it('fails instead of reporting an empty import when the user secrets cannot be listed', async () => {
+        mockReadUserSecretsFromK8s.mockRejectedValue(new Error('k8s unreachable'))
+        const otomi = await getTestStack('dex')
+
+        await expect(otomi.importKeycloakUsers()).rejects.toThrow('k8s unreachable')
+      })
+
+      it('returns 400 and does nothing when AUTH_PROVIDER is keycloak', async () => {
+        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
+        const otomi = await getTestStack('keycloak')
+
+        await expect(otomi.importKeycloakUsers()).rejects.toMatchObject({ code: 400 })
+        expect(mockReadUserSecretsFromK8s).not.toHaveBeenCalled()
+        expect(mockCreateDexPassword).not.toHaveBeenCalled()
+      })
+
+      it('returns 400 and does nothing when Keycloak is disabled', async () => {
+        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
+        const otomi = await getTestStack('dex')
+        jest.spyOn(otomi, 'getApp').mockReturnValue({ id: 'keycloak', values: { enabled: false } })
+
+        await expect(otomi.importKeycloakUsers()).rejects.toMatchObject({ code: 400 })
+        expect(mockCreateDexPassword).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('deleteGiteaUsers', () => {
+      const appValues: Record<string, Record<string, unknown>> = {}
+
+      async function getGiteaTestStack(authProvider: 'keycloak' | 'dex' = 'dex'): Promise<OtomiStack> {
+        const otomi = await getTestStack(authProvider)
+        jest
+          .spyOn(otomi, 'getApp')
+          .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
+        return otomi
+      }
+
+      beforeEach(() => {
+        mockGiteaClient.listUsers.mockResolvedValue([
+          { username: 'admin', email: 'admin@example.com' },
+          { username: 'otomi-admin', email: 'otomi-admin@example.com' },
+          { username: 'alice', email: 'alice@example.com' },
+          { username: 'bob', email: 'bob@example.com' },
+        ])
+        mockGiteaClient.listUserRepos.mockImplementation(async (username: string) =>
+          username === 'alice' ? ['alice/notes'] : [],
+        )
+        mockGiteaClient.deleteUser.mockResolvedValue(undefined)
+      })
+
+      afterEach(() => {
+        Object.keys(appValues).forEach((id) => delete appValues[id])
+        jest.restoreAllMocks()
+        mockGiteaClient.listUsers.mockReset()
+        mockGiteaClient.listUserRepos.mockReset()
+        mockGiteaClient.deleteUser.mockReset()
+        mockCreateGiteaAdminClient.mockClear()
+      })
+
+      it('deletes every user except admin and otomi-admin and reports their personal repos', async () => {
+        const otomi = await getGiteaTestStack()
+
+        const response = await otomi.deleteGiteaUsers()
+
+        expect(response).toEqual({
+          dryRun: false,
+          results: [
+            { username: 'alice', email: 'alice@example.com', repos: ['alice/notes'], status: 'deleted' },
+            { username: 'bob', email: 'bob@example.com', repos: [], status: 'deleted' },
+          ],
+        })
+        expect(mockGiteaClient.deleteUser.mock.calls).toEqual([['alice'], ['bob']])
+        expect(mockCreateGiteaAdminClient).toHaveBeenCalledWith('otomi-admin', 'test-admin-password')
+      })
+
+      it('never deletes the built-in accounts, regardless of case', async () => {
+        mockGiteaClient.listUsers.mockResolvedValue([
+          { username: 'Admin', email: 'a@example.com' },
+          { username: 'OTOMI-ADMIN', email: 'b@example.com' },
+        ])
+        const otomi = await getGiteaTestStack()
+
+        const { results } = await otomi.deleteGiteaUsers()
+
+        expect(results).toEqual([])
+        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
+      })
+
+      it('never deletes the organization service accounts created by the Gitea operator', async () => {
+        mockGiteaClient.listUsers.mockResolvedValue([
+          { username: 'organization-team-demo', email: 'team-demo@mail.com' },
+          { username: 'organization-otomi', email: 'otomi@mail.com' },
+          { username: 'alice', email: 'alice@example.com' },
+        ])
+        const otomi = await getGiteaTestStack()
+
+        const { results } = await otomi.deleteGiteaUsers()
+
+        expect(results.map((result) => result.username)).toEqual(['alice'])
+        expect(mockGiteaClient.deleteUser.mock.calls).toEqual([['alice']])
+      })
+
+      it('never deletes the account it authenticates with when a custom admin username is configured', async () => {
+        appValues.gitea = { adminUsername: 'custom-admin' }
+        mockGiteaClient.listUsers.mockResolvedValue([{ username: 'custom-admin', email: 'c@example.com' }])
+        const otomi = await getGiteaTestStack()
+
+        const { results } = await otomi.deleteGiteaUsers()
+
+        expect(results).toEqual([])
+        expect(mockCreateGiteaAdminClient).toHaveBeenCalledWith('custom-admin', 'test-admin-password')
+      })
+
+      it('lists users and their personal repos without deleting anything on a dry run', async () => {
+        const otomi = await getGiteaTestStack()
+
+        const response = await otomi.deleteGiteaUsers(true)
+
+        expect(response).toEqual({
+          dryRun: true,
+          results: [
+            { username: 'alice', email: 'alice@example.com', repos: ['alice/notes'], status: 'dry-run' },
+            { username: 'bob', email: 'bob@example.com', repos: [], status: 'dry-run' },
+          ],
+        })
+        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
+      })
+
+      it('reports a failing user with its error and continues with the rest', async () => {
+        mockGiteaClient.deleteUser.mockRejectedValueOnce(new Error('gitea down'))
+        const otomi = await getGiteaTestStack()
+
+        const { results } = await otomi.deleteGiteaUsers()
+
+        expect(results).toEqual([
+          { username: 'alice', email: 'alice@example.com', status: 'failed', error: 'gitea down' },
+          { username: 'bob', email: 'bob@example.com', repos: [], status: 'deleted' },
+        ])
+      })
+
+      it('fails instead of reporting an empty result when Gitea users cannot be listed', async () => {
+        mockGiteaClient.listUsers.mockRejectedValue(new Error('gitea unreachable'))
+        const otomi = await getGiteaTestStack()
+
+        await expect(otomi.deleteGiteaUsers()).rejects.toThrow('gitea unreachable')
+      })
+
+      it('returns 400 and does nothing when Gitea is disabled', async () => {
+        appValues.gitea = { enabled: false }
+        const otomi = await getGiteaTestStack()
+
+        await expect(otomi.deleteGiteaUsers()).rejects.toMatchObject({ code: 400 })
+        expect(mockCreateGiteaAdminClient).not.toHaveBeenCalled()
+        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['Keycloak is the authentication layer', 'keycloak', {}],
+        ['Keycloak is disabled', 'dex', { keycloak: { enabled: false } }],
+      ] as const)('deletes users when Gitea is enabled, also when %s', async (_case, authProvider, values) => {
+        Object.assign(appValues, values)
+        const otomi = await getGiteaTestStack(authProvider)
+
+        const { results } = await otomi.deleteGiteaUsers()
+
+        expect(results.map((result) => result.status)).toEqual(['deleted', 'deleted'])
+      })
     })
 
     it('getUser reads the record back from Dex when AUTH_PROVIDER is dex', async () => {
