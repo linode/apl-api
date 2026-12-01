@@ -2512,3 +2512,29 @@ describe('getTestRepoConnect', () => {
     expect(unlink).toHaveBeenCalledWith(keyPath)
   })
 })
+
+describe('trackPublishedCommit', () => {
+  const pushed = (parent: string, sha: string) => ({ parent, sha })
+  let root: OtomiStack
+  beforeEach(() => {
+    root = new OtomiStack()
+    root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+    root.git.commitSha = 'loaded'
+  })
+
+  test('moves along when the publish was built directly on the FileStore commit', () => {
+    root.trackPublishedCommit(pushed('loaded', 'mine'))
+    expect(root.git.commitSha).toBe('mine')
+  })
+
+  test('stays when the publish was built on a commit the FileStore does not hold', () => {
+    root.trackPublishedCommit(pushed('external', 'mine'))
+    expect(root.git.commitSha).toBe('loaded')
+  })
+
+  test('stays during a sync, because loadValues() replaces the FileStore without this change', () => {
+    ;(root as any).syncing = Promise.resolve()
+    root.trackPublishedCommit(pushed('loaded', 'mine'))
+    expect(root.git.commitSha).toBe('loaded')
+  })
+})

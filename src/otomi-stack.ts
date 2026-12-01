@@ -28,7 +28,7 @@ import {
 } from 'src/error'
 import { getSettingsFileMaps } from 'src/fileStore/file-map'
 import { FileStore } from 'src/fileStore/file-store'
-import getRepo, { getWorktreeRepo, Git } from 'src/git'
+import getRepo, { getWorktreeRepo, Git, PushedCommit } from 'src/git'
 import { cleanAllSessions, cleanSession, getSessionStack, lockApi } from 'src/middleware'
 import {
   AplAgentRequest,
@@ -2361,12 +2361,13 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      await this.git.save(this.editor!)
+      const pushed = await this.git.save(this.editor!)
 
       for (const aplRecord of aplRecords) {
         rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
       }
 
+      rootStack.trackPublishedCommit(pushed)
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -2382,10 +2383,11 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      await this.git.save(this.editor!)
+      const pushed = await this.git.save(this.editor!)
 
       rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
 
+      rootStack.trackPublishedCommit(pushed)
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -2401,12 +2403,13 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      await this.git.save(this.editor!)
+      const pushed = await this.git.save(this.editor!)
 
       for (const filePath of filePaths) {
         rootStack.fileStore.delete(filePath)
       }
 
+      rootStack.trackPublishedCommit(pushed)
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -2911,6 +2914,12 @@ export default class OtomiStack {
       }
     })()
     return this.syncing
+  }
+
+  /** Moves commitSha along with our own pushes, so the next sync skips a reload the FileStore doesn't need. */
+  trackPublishedCommit(pushed: PushedCommit | undefined): void {
+    if (!pushed || this.syncing || pushed.parent !== this.git.commitSha) return
+    this.git.commitSha = pushed.sha
   }
 
   private async syncWithGit(): Promise<void> {

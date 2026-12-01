@@ -22,6 +22,12 @@ const env = cleanEnv({
   GIT_PUSH_RETRIES,
 })
 
+/** A commit a session pushed, and the commit it was rebased onto. */
+export interface PushedCommit {
+  sha: string
+  parent: string
+}
+
 export class Git {
   branch: string
   commitSha: string
@@ -317,8 +323,8 @@ export class Git {
   static latestSha?: string
 
   /** Puts the session commit on top of the remote branch and pushes it. See docs/adr/0003-git-concurrency.md. */
-  async pushWithRetry(): Promise<void> {
-    if (!this.url) return
+  async pushWithRetry(): Promise<PushedCommit | undefined> {
+    if (!this.url) return undefined
     if (this.isRootClone()) throw new Error('Root never pushes; only sessions do')
     let lastSeen: string | undefined
     let fetches = 0
@@ -331,8 +337,9 @@ export class Git {
         const base = pushedHereSinceLastTry ? latest : await this.fetchRemoteBranch()
         await this.git.rebase([base])
         await this.push()
-        Git.latestSha = (await this.getCommitSha()).trim()
-        return
+        const sha = (await this.getCommitSha()).trim()
+        Git.latestSha = sha
+        return { sha, parent: base }
       } catch (e) {
         await this.git.rebase(['--abort']).catch(() => undefined)
         const commands = sanitizeGitPassword(JSON.stringify(e.task?.commands))
@@ -346,14 +353,14 @@ export class Git {
   /** Fetches into this worktree's own FETCH_HEAD only, so no ref shared between worktrees is written. */
   private async fetchRemoteBranch(): Promise<string> {
     await this.git.raw(['fetch', '--refmap=', this.urlAuth, `refs/heads/${this.branch}`])
-    return 'FETCH_HEAD'
+    return (await this.git.revparse('FETCH_HEAD')).trim()
   }
 
-  async save(editor: string): Promise<void> {
+  async save(editor: string): Promise<PushedCommit | undefined> {
     // we are in a unique developer branch, so we can pull, push, and merge
     // with the remote root, which might have been modified by another developer
     await this.commit(editor)
-    await this.pushWithRetry()
+    return this.pushWithRetry()
   }
 }
 

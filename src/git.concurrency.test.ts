@@ -96,7 +96,7 @@ describeStress('git under concurrent writes', () => {
         session = await gitModule.getWorktreeRepo(root, join(base, 'sessions', id), branch)
         const file = `env/teams/${team}/netpols/np.yaml`
         await session.writeFile(file, { kind: 'AplTeamNetworkControl', metadata: { name: team }, spec: { round } })
-        await session.save('editor@test')
+        rootStack.trackPublishedCommit(await session.save('editor@test'))
         expectedFiles.push(file)
       } catch (e) {
         userVisible.push({ where: session ? 'save/publish' : 'worktree add', message: firstLine(e) })
@@ -152,7 +152,8 @@ describeStress('git under concurrent writes', () => {
     await rootStack.requestSync()
     const leftoverBranches = (await root.git.branchLocal()).all.filter((b) => b !== branch)
     const remoteHead = (await simpleGit(remotePath).revparse(branch)).trim()
-    const rootHead = (await root.git.revparse('HEAD')).trim()
+    // the commit whose content Root's FileStore holds; Root's checkout itself may lag behind
+    const rootHead = root.commitSha
 
     const summary = (failures: Failure[]) => countBy(failures, (f) => `${f.where}: ${f.message}`)
     console.log(
@@ -164,6 +165,7 @@ describeStress('git under concurrent writes', () => {
           lostCommits: lost,
           rootInSync: rootHead === remoteHead,
           leftoverBranches: leftoverBranches.length,
+          reloads: (rootStack.loadValues as jest.Mock).mock.calls.length,
         },
         null,
         2,

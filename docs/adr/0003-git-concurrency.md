@@ -108,11 +108,11 @@ The table lists every change.
 
 Git accepts only one push per branch at a time. When several sessions push from the same commit, one wins and the rest are rejected. They then have to rebase onto the new commit and try again.
 
-We used to fetch from the remote before every retry. With N sessions that adds up to roughly N² fetches. On a cluster with 45 concurrent writes, git-server was stuck at its CPU limit, and requests finished at about one every 35 s.
+We used to fetch from the remote before every retry. With N sessions that adds up to roughly O(N²) fetches. On a cluster with 45 concurrent writes, git-server was stuck at its CPU limit, and requests finished at about one every 35 s.
 
-Usually the winning push comes from another session in the same pod, so its commit is already on disk. We now remember it in `Git.latestSha`, and a losing session rebases onto it locally. It only fetches when someone outside the pod pushed. Under the same load we saw 1 fetch at a time instead of 45.
+Sessions A and B both start from commit X. A pushes A1 first, and we store A1 in Git.latestSha. B's push is rejected. Every worktree shares Root's .git/objects, and A created A1 in its worktree, so B already has A1 on disk. B runs git rebase A1 without fetching, which puts its commit on top as B1, and pushes B1 as a fast-forward. B only fetches when the winning commit came from outside the pod and isn't on disk.
 
-A local retry only happens after another session's push succeeded, so local retries always end. That's why only fetches count toward `GIT_PUSH_RETRIES`.
+A session only retries locally when another session in the pod just pushed. That session is then finished, so it won't compete again. With 10 sessions pushing at once, a session loses at most 9 times. GIT_PUSH_RETRIES therefore only limits fetch retries: those can keep failing, for example when the remote is unreachable, while local retries always resolve on their own.
 
 This approach is based on [Scaling Git at OpenAI](https://openai.com/index/scaling-git-at-openai/). OpenAI found that concurrent pushes only conflict on the branch ref. Their solution was to make retrying after a rejected push as cheap as possible.
 
