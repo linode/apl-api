@@ -1,0 +1,35 @@
+HarborUserDeletion:
+  type: object
+  x-acl:
+    platformAdmin:
+      - create-any
+  properties:
+    dryRun:
+      type: boolean
+    results:
+      type: array
+      items:
+        $ref: '#/HarborUserDeletionResult'
+  required:
+    - dryRun
+    - results
+
+HarborUserDeletionResult:
+  type: object
+  properties:
+    username:
+      type: string
+    email:
+      type: string
+    status:
+      type: string
+      enum:
+        - deleted
+        - failed
+        - dry-run
+    error:
+      type: string
+      description: Why the user could not be deleted, only present when status is failed.
+  required:
+    - username
+    - status

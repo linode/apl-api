@@ -62,6 +62,15 @@ jest.mock('./utils/giteaUtils', () => ({
   ...jest.requireActual('./utils/giteaUtils'),
   createGiteaAdminClient: (...args: any[]) => mockCreateGiteaAdminClient(...(args as [])),
 }))
+const mockHarborClient = {
+  listUsers: jest.fn(),
+  deleteUser: jest.fn(),
+}
+const mockCreateHarborAdminClient = jest.fn(() => mockHarborClient)
+jest.mock('./utils/harborUtils', () => ({
+  ...jest.requireActual('./utils/harborUtils'),
+  createHarborAdminClient: (...args: any[]) => mockCreateHarborAdminClient(...(args as [])),
+}))
 
 jest.mock('./k8s-operations', () => {
   const originalModule = jest.requireActual('./k8s-operations')
@@ -1353,6 +1362,114 @@ describe('Users tests', () => {
         const { results } = await otomi.deleteGiteaUsers()
 
         expect(results.map((result) => result.status)).toEqual(['deleted', 'deleted'])
+      })
+    })
+
+    describe('deleteHarborUsers', () => {
+      const appValues: Record<string, Record<string, unknown>> = {}
+
+      async function getHarborTestStack(authProvider: 'keycloak' | 'dex' = 'dex'): Promise<OtomiStack> {
+        const otomi = await getTestStack(authProvider)
+        jest
+          .spyOn(otomi, 'getApp')
+          .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
+        return otomi
+      }
+
+      beforeEach(() => {
+        mockHarborClient.listUsers.mockResolvedValue([
+          { userId: 1, username: 'admin', email: 'admin@example.com' },
+          { userId: 3, username: 'alice', email: 'alice@example.com' },
+          { userId: 4, username: 'bob', email: 'bob@example.com' },
+        ])
+        mockHarborClient.deleteUser.mockResolvedValue(undefined)
+      })
+
+      afterEach(() => {
+        Object.keys(appValues).forEach((id) => delete appValues[id])
+        jest.restoreAllMocks()
+        mockHarborClient.listUsers.mockReset()
+        mockHarborClient.deleteUser.mockReset()
+        mockCreateHarborAdminClient.mockClear()
+      })
+
+      it('deletes every user except admin, logs each one and reports the result per user', async () => {
+        const info = jest.spyOn(console, 'info').mockImplementation(() => undefined)
+        const otomi = await getHarborTestStack()
+
+        const response = await otomi.deleteHarborUsers()
+
+        expect(response).toEqual({
+          dryRun: false,
+          results: [
+            { username: 'alice', email: 'alice@example.com', status: 'deleted' },
+            { username: 'bob', email: 'bob@example.com', status: 'deleted' },
+          ],
+        })
+        expect(mockHarborClient.deleteUser.mock.calls).toEqual([[3], [4]])
+        expect(mockCreateHarborAdminClient).toHaveBeenCalledWith('admin', 'test-admin-password')
+        expect(info).toHaveBeenCalledWith('Deleted Harbor user alice')
+        expect(info).toHaveBeenCalledWith('Deleted Harbor user bob')
+      })
+
+      it('never deletes the built-in admin, whether matched by id or by name', async () => {
+        mockHarborClient.listUsers.mockResolvedValue([
+          { userId: 1, username: 'renamed-admin', email: 'a@example.com' },
+          { userId: 9, username: 'Admin', email: 'b@example.com' },
+        ])
+        const otomi = await getHarborTestStack()
+
+        const { results } = await otomi.deleteHarborUsers()
+
+        expect(results).toEqual([])
+        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
+      })
+
+      it('lists the username and email of each user without deleting anything on a dry run', async () => {
+        const otomi = await getHarborTestStack()
+
+        const response = await otomi.deleteHarborUsers(true)
+
+        expect(response).toEqual({
+          dryRun: true,
+          results: [
+            { username: 'alice', email: 'alice@example.com', status: 'dry-run' },
+            { username: 'bob', email: 'bob@example.com', status: 'dry-run' },
+          ],
+        })
+        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
+      })
+
+      it('reports a failing user with its error and continues with the rest', async () => {
+        mockHarborClient.deleteUser.mockRejectedValueOnce(new Error('harbor down'))
+        const otomi = await getHarborTestStack()
+
+        const { results } = await otomi.deleteHarborUsers()
+
+        expect(results).toEqual([
+          { username: 'alice', email: 'alice@example.com', status: 'failed', error: 'harbor down' },
+          { username: 'bob', email: 'bob@example.com', status: 'deleted' },
+        ])
+      })
+
+      it('fails instead of reporting an empty result when Harbor users cannot be listed', async () => {
+        mockHarborClient.listUsers.mockRejectedValue(new Error('harbor unreachable'))
+        const otomi = await getHarborTestStack()
+
+        await expect(otomi.deleteHarborUsers()).rejects.toThrow('harbor unreachable')
+      })
+
+      it.each([
+        ['Harbor is disabled', 'dex', { harbor: { enabled: false } }],
+        ['Keycloak is the authentication layer', 'keycloak', {}],
+        ['Keycloak is disabled', 'dex', { keycloak: { enabled: false } }],
+      ] as const)('returns 400 and does nothing when %s', async (_case, authProvider, values) => {
+        Object.assign(appValues, values)
+        const otomi = await getHarborTestStack(authProvider)
+
+        await expect(otomi.deleteHarborUsers()).rejects.toMatchObject({ code: 400 })
+        expect(mockCreateHarborAdminClient).not.toHaveBeenCalled()
+        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
       })
     })
 
