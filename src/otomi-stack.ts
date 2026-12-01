@@ -76,6 +76,10 @@ import {
   Service,
   ServiceSpec,
   Session,
+  KeycloakUserImport,
+  KeycloakUserImportResult,
+  GiteaUserDeletion,
+  GiteaUserDeletionResult,
   SessionUser,
   Settings,
   SettingsInfo,
@@ -143,6 +147,7 @@ import {
   getTeamSecretsFromK8s,
   isK8sReachable,
   mergeCanaryServices,
+  readUserSecretsFromK8s,
   setApiStatusInConfigMap,
   toK8sService,
   UserSecretData,
@@ -169,6 +174,13 @@ import {
   getGiteaRepoUrls,
   normalizeRepoUrl,
 } from './utils/codeRepoUtils'
+import {
+  createGiteaAdminClient,
+  GiteaAdminClient,
+  giteaErrorMessage,
+  GiteaUser,
+  isProtectedGiteaUser,
+} from './utils/giteaUtils'
 import { isKnativeSupported } from './utils/k8sUtils'
 import { getV1ObjectFromApl } from './utils/manifests'
 import { hashPassword } from './utils/passwordUtils'
@@ -1377,6 +1389,117 @@ export default class OtomiStack {
     }
     const keycloakEmails = await getKeycloakUsers(keycloakBaseUrl, realm, username, adminPassword)
     return keycloakEmails.filter((email) => !existingEmails.includes(email))
+  }
+
+  async importKeycloakUsers(): Promise<KeycloakUserImport> {
+    this.assertKeycloakUserImportAllowed()
+    const userSecrets = await readUserSecretsFromK8s()
+    const dexEmails = new Set((await listDexPasswords()).map((password) => password.email))
+    const results: KeycloakUserImportResult[] = []
+    for (const userSecret of userSecrets) {
+      results.push(await this.importKeycloakUser(userSecret, dexEmails))
+    }
+    return { results }
+  }
+
+  private assertKeycloakUserImportAllowed(): void {
+    if (env.AUTH_PROVIDER !== 'dex' || !this.isKeycloakEnabled()) {
+      throw new BadRequestError('Importing Keycloak users requires Dex as authentication layer and Keycloak enabled.')
+    }
+  }
+
+  private isKeycloakEnabled(): boolean {
+    try {
+      return this.getApp('keycloak').values?.enabled !== false
+    } catch {
+      return false
+    }
+  }
+
+  async deleteGiteaUsers(dryRun = false): Promise<GiteaUserDeletion> {
+    this.assertGiteaUserDeletionAllowed()
+    const adminUsername = this.giteaAdminUsername()
+    const gitea = await this.giteaAdminClient(adminUsername)
+    const users = (await gitea.listUsers()).filter((user) => !isProtectedGiteaUser(user.username, adminUsername))
+    const results: GiteaUserDeletionResult[] = []
+    for (const user of users) {
+      results.push(await this.deleteGiteaUser(gitea, user, dryRun))
+    }
+    return { dryRun, results }
+  }
+
+  private assertGiteaUserDeletionAllowed(): void {
+    if (!this.isGiteaEnabled()) throw new BadRequestError('Deleting Gitea users requires Gitea to be enabled.')
+  }
+
+  private isGiteaEnabled(): boolean {
+    try {
+      return !!this.getApp('gitea').values?.enabled
+    } catch {
+      return false
+    }
+  }
+
+  private giteaAdminUsername(): string {
+    return (this.getApp('gitea').values?.adminUsername as string) || 'otomi-admin'
+  }
+
+  private async giteaAdminClient(adminUsername: string): Promise<GiteaAdminClient> {
+    const giteaSecrets = await getSecretValues(GITEA_SECRETS_NAME, APL_SECRETS_NAMESPACE)
+    if (!giteaSecrets?.adminPassword) {
+      const error = new OtomiError('Gitea admin credentials not found')
+      error.code = 500
+      throw error
+    }
+    return createGiteaAdminClient(adminUsername, giteaSecrets.adminPassword)
+  }
+
+  private async deleteGiteaUser(
+    gitea: GiteaAdminClient,
+    { username, email }: GiteaUser,
+    dryRun: boolean,
+  ): Promise<GiteaUserDeletionResult> {
+    try {
+      const repos = await gitea.listUserRepos(username)
+      if (dryRun) return { username, email, repos, status: 'dry-run' }
+      await gitea.deleteUser(username)
+      console.info(`Deleted Gitea user ${username} and personal repositories: ${repos.join(', ') || 'none'}`)
+      return { username, email, repos, status: 'deleted' }
+    } catch (err) {
+      const error = giteaErrorMessage(err)
+      console.warn(`Failed to delete Gitea user ${username}: ${error}`)
+      return { username, email, status: 'failed', error }
+    }
+  }
+
+  private async importKeycloakUser(
+    userSecret: UserSecretData,
+    dexEmails: Set<string>,
+  ): Promise<KeycloakUserImportResult> {
+    const { email } = userSecret
+    if (email === env.DEFAULT_PLATFORM_ADMIN_EMAIL) {
+      return { email, status: 'skipped', reason: 'Platform admin is a Dex static password.' }
+    }
+    if (dexEmails.has(email)) return { email, status: 'exists' }
+    return this.createDexUserFromSecret(userSecret)
+  }
+
+  private async createDexUserFromSecret(userSecret: UserSecretData): Promise<KeycloakUserImportResult> {
+    const { email } = userSecret
+    const teams = this.keepExistingTeams(userSecret.teams)
+    const initialPassword = this.generateInitialPassword()
+    try {
+      await this.provisionDexUser({ ...userSecretDataToUser(userSecret), teams }, initialPassword)
+      return { email, status: 'created', initialPassword, teams }
+    } catch (err) {
+      if (err instanceof AlreadyExists) return { email, status: 'exists' }
+      return { email, status: 'failed', reason: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  private keepExistingTeams(teamIds: string[]): string[] {
+    const existingTeamIds = new Set(this.getTeamIds())
+    return teamIds.filter((teamId) => existingTeamIds.has(teamId))
   }
 
   private async provisionDexUser(user: User, plaintextPassword: string): Promise<void> {
