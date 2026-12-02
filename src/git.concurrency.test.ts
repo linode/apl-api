@@ -79,27 +79,18 @@ describeStress('git under concurrent writes', () => {
 
   afterAll(() => rmSync(base, { recursive: true, force: true }))
 
-  it('reports when a rebase merged other changes into the files a session changed', async () => {
+  it('fails a same-line conflict right away instead of retrying it', async () => {
     const { writeFileSync } = require('fs')
-    const lines = (a: string, b: string) => [a, ...Array.from({ length: 10 }, (_, i) => `keep${i}`), b, ''].join('\n')
     const session = (id: string) => gitModule.getWorktreeRepo(root, join(base, 'sessions', id), branch)
-    const seed = await session('merge-seed')
-    writeFileSync(join(seed.path, 'env/shared.yaml'), lines('a: 0', 'b: 0'))
-    await seed.save('editor@test')
-    await root.removeWorktree(seed.path)
+    const first = await session('conflict-first')
+    const second = await session('conflict-second')
+    writeFileSync(join(first.path, 'env/conflict.yaml'), 'value: first\n')
+    writeFileSync(join(second.path, 'env/conflict.yaml'), 'value: second\n')
 
-    // both start from the seed commit and edit different lines of the same file
-    const first = await session('merge-first')
-    const second = await session('merge-second')
-    const other = await session('merge-other')
-    writeFileSync(join(first.path, 'env/shared.yaml'), lines('a: 1', 'b: 0'))
-    writeFileSync(join(second.path, 'env/shared.yaml'), lines('a: 0', 'b: 1'))
-    writeFileSync(join(other.path, 'env/other.yaml'), 'c: 1\n')
-
-    expect((await first.save('editor@test'))?.mergedOtherChanges).toBe(false)
-    expect((await second.save('editor@test'))?.mergedOtherChanges).toBe(true)
-    expect((await other.save('editor@test'))?.mergedOtherChanges).toBe(false)
-    for (const s of [first, second, other]) await root.removeWorktree(s.path)
+    await first.save('editor@test')
+    const { GitPullError } = await import('src/error')
+    await expect(second.save('editor@test')).rejects.toBeInstanceOf(GitPullError)
+    for (const s of [first, second]) await root.removeWorktree(s.path)
   })
 
   it('handles concurrent requests without git errors or lost commits', async () => {
@@ -122,8 +113,7 @@ describeStress('git under concurrent writes', () => {
         session = await gitModule.getWorktreeRepo(root, join(base, 'sessions', id), branch)
         const file = `env/teams/${team}/netpols/np.yaml`
         await session.writeFile(file, { kind: 'AplTeamNetworkControl', metadata: { name: team }, spec: { round } })
-        const pushed = await session.save('editor@test')
-        if (pushed) rootStack.trackPublishedCommit(pushed)
+        if (await session.save('editor@test')) rootStack.reloadIfSyncing()
         expectedFiles.push(file)
       } catch (e) {
         userVisible.push({ where: session ? 'save/publish' : 'worktree add', message: firstLine(e) })

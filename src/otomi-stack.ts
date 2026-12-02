@@ -28,7 +28,7 @@ import {
 } from 'src/error'
 import { getSettingsFileMaps } from 'src/fileStore/file-map'
 import { FileStore } from 'src/fileStore/file-store'
-import getRepo, { getWorktreeRepo, Git, PushedCommit } from 'src/git'
+import getRepo, { getWorktreeRepo, Git } from 'src/git'
 import { cleanAllSessions, cleanSession, getSessionStack, lockApi } from 'src/middleware'
 import {
   AplAgentRequest,
@@ -2487,15 +2487,15 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      const pushed = await this.git.save(this.editor!)
+      const committed = await this.git.save(this.editor!)
       // nothing was committed, so these records can be older than what Root holds
-      if (!pushed) return
+      if (!committed) return
 
       for (const aplRecord of aplRecords) {
         rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
       }
 
-      rootStack.trackPublishedCommit(pushed)
+      rootStack.reloadIfSyncing()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -2511,13 +2511,13 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      const pushed = await this.git.save(this.editor!)
+      const committed = await this.git.save(this.editor!)
       // nothing was committed, so these records can be older than what Root holds
-      if (!pushed) return
+      if (!committed) return
 
       rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
 
-      rootStack.trackPublishedCommit(pushed)
+      rootStack.reloadIfSyncing()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -2533,15 +2533,15 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      const pushed = await this.git.save(this.editor!)
+      const committed = await this.git.save(this.editor!)
       // nothing was committed, so these records can be older than what Root holds
-      if (!pushed) return
+      if (!committed) return
 
       for (const filePath of filePaths) {
         rootStack.fileStore.delete(filePath)
       }
 
-      rootStack.trackPublishedCommit(pushed)
+      rootStack.reloadIfSyncing()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -3048,15 +3048,9 @@ export default class OtomiStack {
     return this.syncing
   }
 
-  /** Moves the FileStore's commit along with our own pushes, so the next sync skips a reload it doesn't need. */
-  trackPublishedCommit(pushed: PushedCommit): void {
-    if (this.syncing) {
-      // the running sync can swap in a FileStore without this write, so it runs once more
-      this.syncAgain = true
-      return
-    }
-    if (pushed.mergedOtherChanges || pushed.parent !== this.fileStore.commitSha) return
-    this.fileStore.commitSha = pushed.sha
+  /** A running sync can swap in a FileStore without the write that was just published, so it runs once more. */
+  reloadIfSyncing(): void {
+    if (this.syncing) this.syncAgain = true
   }
 
   private async syncWithGit(): Promise<void> {

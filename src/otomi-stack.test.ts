@@ -2823,37 +2823,18 @@ describe('getTestRepoConnect', () => {
   })
 })
 
-describe('trackPublishedCommit', () => {
-  const pushed = (parent: string, sha: string, mergedOtherChanges = false) => ({ parent, sha, mergedOtherChanges })
-  let root: OtomiStack
-  beforeEach(() => {
-    root = new OtomiStack()
-    root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
-    const { FileStore } = require('./fileStore/file-store')
-    root.fileStore = new FileStore()
-    root.fileStore.commitSha = 'loaded'
-  })
-
-  test('moves along when the publish was built directly on the FileStore commit', () => {
-    root.trackPublishedCommit(pushed('loaded', 'mine'))
-    expect(root.fileStore.commitSha).toBe('mine')
-  })
-
-  test('stays when the publish was built on a commit the FileStore does not hold', () => {
-    root.trackPublishedCommit(pushed('external', 'mine'))
-    expect(root.fileStore.commitSha).toBe('loaded')
-  })
-
-  test('stays when the rebase merged other changes into our files, so the FileStore content is not what git holds', () => {
-    root.trackPublishedCommit(pushed('loaded', 'mine', true))
-    expect(root.fileStore.commitSha).toBe('loaded')
-  })
-
-  test('stays during a sync and makes the sync run once more, because loadValues() can drop this change', () => {
+describe('reloadIfSyncing', () => {
+  test('makes a running sync run once more, because loadValues() can drop the published write', () => {
+    const root = new OtomiStack()
     ;(root as any).syncing = Promise.resolve()
-    root.trackPublishedCommit(pushed('loaded', 'mine'))
-    expect(root.fileStore.commitSha).toBe('loaded')
+    root.reloadIfSyncing()
     expect((root as any).syncAgain).toBe(true)
+  })
+
+  test('does nothing when no sync is running', () => {
+    const root = new OtomiStack()
+    root.reloadIfSyncing()
+    expect((root as any).syncAgain).toBe(false)
   })
 })
 

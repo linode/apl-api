@@ -22,14 +22,6 @@ const env = cleanEnv({
   GIT_PUSH_RETRIES,
 })
 
-/** A commit a session pushed, and the commit it was rebased onto. */
-export interface PushedCommit {
-  sha: string
-  parent: string
-  /** The rebase merged other commits into files this commit changed, so git now differs from what the session wrote. */
-  mergedOtherChanges: boolean
-}
-
 export class Git {
   branch: string
   commitSha: string
@@ -328,10 +320,12 @@ export class Git {
   static latestSha?: string
 
   /** Puts the session commit on top of the remote branch and pushes it. See docs/adr/0003-git-concurrency.md. */
-  async pushWithRetry(): Promise<PushedCommit> {
-    if (!this.url) return this.localCommit()
+  async pushWithRetry(): Promise<void> {
+    if (!this.url) {
+      Git.latestSha = (await this.getCommitSha()).trim()
+      return
+    }
     if (this.isRootClone()) throw new Error('Root never pushes; only sessions do')
-    const sessionCommit = (await this.getCommitSha()).trim()
     let lastSeen: string | undefined
     let fetches = 0
     while (fetches < env.GIT_PUSH_RETRIES) {
@@ -341,13 +335,13 @@ export class Git {
       if (!pushedHereSinceLastTry) fetches++
       try {
         const base = pushedHereSinceLastTry ? latest : await this.fetchRemoteBranch()
-        await this.git.rebase([base])
-        await this.push()
+        await this.rebaseOnto(base)
         const sha = (await this.getCommitSha()).trim()
+        await this.push()
         Git.latestSha = sha
-        return { sha, parent: base, mergedOtherChanges: await this.rebaseChangedOurFiles(sessionCommit) }
+        return
       } catch (e) {
-        await this.git.rebase(['--abort']).catch(() => undefined)
+        if (e instanceof GitPullError) throw e
         const commands = sanitizeGitPassword(JSON.stringify(e.task?.commands))
         debug(`Push attempt failed (fetch ${fetches}): ${getSanitizedErrorMessage(e)} for command ${commands}`)
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -356,23 +350,14 @@ export class Git {
     throw new GitPullError()
   }
 
-  /** The rebase merged other changes into our files when they no longer match what the session committed. */
-  private async rebaseChangedOurFiles(sessionCommit: string): Promise<boolean> {
-    const ourFiles = await this.filesChangedIn(sessionCommit)
-    const changed = await this.git.raw(['diff', '--name-only', sessionCommit, 'HEAD', '--', ...ourFiles])
-    return changed.trim() !== ''
-  }
-
-  private async filesChangedIn(commit: string): Promise<string[]> {
-    const files = await this.git.raw(['diff-tree', '--no-commit-id', '--name-only', '-r', commit])
-    return files.split('\n').filter(Boolean)
-  }
-
-  /** Without a remote there is nothing to push, so the local commit counts as published. */
-  private async localCommit(): Promise<PushedCommit> {
-    const sha = (await this.getCommitSha()).trim()
-    const parent = (await this.git.revparse('HEAD~1')).trim()
-    return { sha, parent, mergedOtherChanges: false }
+  /** Rebasing onto a local commit only fails on a conflict, and retrying gives the same conflict. */
+  private async rebaseOnto(base: string): Promise<void> {
+    try {
+      await this.git.rebase([base])
+    } catch (e) {
+      await this.git.rebase(['--abort']).catch(() => undefined)
+      throw new GitPullError(`Another change edited the same lines: ${getSanitizedErrorMessage(e)}`)
+    }
   }
 
   /** Fetches into this worktree's own FETCH_HEAD only, so no ref shared between worktrees is written. */
@@ -381,11 +366,12 @@ export class Git {
     return (await this.git.revparse('FETCH_HEAD')).trim()
   }
 
-  /** Returns undefined when there was nothing to commit. */
-  async save(editor: string): Promise<PushedCommit | undefined> {
+  /** Returns false when there was nothing to commit. */
+  async save(editor: string): Promise<boolean> {
     const { commit } = await this.commit(editor)
-    if (!commit) return undefined
-    return this.pushWithRetry()
+    if (!commit) return false
+    await this.pushWithRetry()
+    return true
   }
 }
 
