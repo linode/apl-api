@@ -339,6 +339,7 @@ export default class OtomiStack {
     }
     // Load all files into the in-memory store
     this.fileStore = await FileStore.load(this.getRepoPath())
+    this.fileStore.commitSha = this.git.commitSha
   }
 
   async updateGitConfig(): Promise<void> {
@@ -365,6 +366,8 @@ export default class OtomiStack {
     if (!isEqual(updatedConfig, currentConfig)) {
       await lockApi()
       await cleanAllSessions()
+      // the new repo or branch may not contain our last push
+      Git.latestSha = undefined
       this.isLoaded = false
       await this.initGit()
     }
@@ -1210,7 +1213,7 @@ export default class OtomiStack {
     return filePath
   }
 
-  async deleteTeamWorkload(kind: AplKind, teamId: string, name: string): Promise<string> {
+  async deleteTeamWorkload(kind: AplKind, teamId: string, name: string): Promise<string[]> {
     debug(`Removing AplWorkload ${name} for team ${teamId}`)
 
     // Delete workload file
@@ -1224,7 +1227,7 @@ export default class OtomiStack {
     // Delete managed values file
     const managedFilePath = getTeamWorkloadValuesManagedFilePath(teamId, name)
     await this.git.removeFile(managedFilePath)
-    return workloadFilePath
+    return [workloadFilePath, valuesFilePath, managedFilePath]
   }
 
   getTeamAplNetpols(teamId: string): AplNetpolResponse[] {
@@ -2403,8 +2406,8 @@ export default class OtomiStack {
   }
 
   async deleteAplWorkload(teamId: string, name: string): Promise<void> {
-    const filePath = await this.deleteTeamWorkload('AplTeamWorkload', teamId, name)
-    await this.doDeleteDeployment([filePath])
+    const filePaths = await this.deleteTeamWorkload('AplTeamWorkload', teamId, name)
+    await this.doDeleteDeployment(filePaths)
   }
 
   async editWorkloadValues(teamId: string, name: string, data: WorkloadValues): Promise<WorkloadValues> {
@@ -3039,10 +3042,10 @@ export default class OtomiStack {
     return this.syncing
   }
 
-  /** Moves commitSha along with our own pushes, so the next sync skips a reload the FileStore doesn't need. */
+  /** Moves the FileStore's commit along with our own pushes, so the next sync skips a reload it doesn't need. */
   trackPublishedCommit(pushed: PushedCommit | undefined): void {
-    if (!pushed || this.syncing || pushed.parent !== this.git.commitSha) return
-    this.git.commitSha = pushed.sha
+    if (!pushed || pushed.mergedOtherChanges || this.syncing || pushed.parent !== this.fileStore.commitSha) return
+    this.fileStore.commitSha = pushed.sha
   }
 
   private async syncWithGit(): Promise<void> {
@@ -3052,7 +3055,7 @@ export default class OtomiStack {
     // Remove all .dec files
     await this.git.git.clean([CleanOptions.FORCE, CleanOptions.IGNORED_ONLY, CleanOptions.RECURSIVE])
     await this.git.pull()
-    await this.loadValues()
+    if (this.git.commitSha !== this.fileStore.commitSha) await this.loadValues()
   }
 
   private async unlockApi() {

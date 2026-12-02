@@ -26,6 +26,8 @@ const env = cleanEnv({
 export interface PushedCommit {
   sha: string
   parent: string
+  /** The rebase merged other commits into files this commit changed, so git now differs from what the session wrote. */
+  mergedOtherChanges: boolean
 }
 
 export class Git {
@@ -216,12 +218,15 @@ export class Git {
     if (!this.url) return
     if (!this.isRootClone()) throw new Error('Only Root pulls; sessions rebase in pushWithRetry')
     debug('Syncing with remote')
+    const pushedBefore = Git.latestSha
     try {
       await this.git.fetch(this.remote, this.branch)
       await this.git.checkout(this.branch)
       await this.git.reset(ResetMode.HARD, [this.remoteBranch])
       await this.git.clean(CleanOptions.FORCE, ['-d'])
       this.commitSha = await this.getCommitSha()
+      // new sessions start here, unless a session pushed during this sync
+      if (Git.latestSha === pushedBefore) Git.latestSha = this.commitSha
       this.corrupt = false
     } catch (e) {
       this.corrupt = true
@@ -326,6 +331,7 @@ export class Git {
   async pushWithRetry(): Promise<PushedCommit | undefined> {
     if (!this.url) return undefined
     if (this.isRootClone()) throw new Error('Root never pushes; only sessions do')
+    const sessionCommit = (await this.getCommitSha()).trim()
     let lastSeen: string | undefined
     let fetches = 0
     while (fetches < env.GIT_PUSH_RETRIES) {
@@ -339,7 +345,7 @@ export class Git {
         await this.push()
         const sha = (await this.getCommitSha()).trim()
         Git.latestSha = sha
-        return { sha, parent: base }
+        return { sha, parent: base, mergedOtherChanges: await this.rebaseChangedOurFiles(sessionCommit) }
       } catch (e) {
         await this.git.rebase(['--abort']).catch(() => undefined)
         const commands = sanitizeGitPassword(JSON.stringify(e.task?.commands))
@@ -350,6 +356,18 @@ export class Git {
     throw new GitPullError()
   }
 
+  /** The rebase merged other changes into our files when they no longer match what the session committed. */
+  private async rebaseChangedOurFiles(sessionCommit: string): Promise<boolean> {
+    const ourFiles = await this.filesChangedIn(sessionCommit)
+    const changed = await this.git.raw(['diff', '--name-only', sessionCommit, 'HEAD', '--', ...ourFiles])
+    return changed.trim() !== ''
+  }
+
+  private async filesChangedIn(commit: string): Promise<string[]> {
+    const files = await this.git.raw(['diff-tree', '--no-commit-id', '--name-only', '-r', commit])
+    return files.split('\n').filter(Boolean)
+  }
+
   /** Fetches into this worktree's own FETCH_HEAD only, so no ref shared between worktrees is written. */
   private async fetchRemoteBranch(): Promise<string> {
     await this.git.raw(['fetch', '--refmap=', this.urlAuth, `refs/heads/${this.branch}`])
@@ -357,9 +375,9 @@ export class Git {
   }
 
   async save(editor: string): Promise<PushedCommit | undefined> {
-    // we are in a unique developer branch, so we can pull, push, and merge
-    // with the remote root, which might have been modified by another developer
-    await this.commit(editor)
+    const { commit } = await this.commit(editor)
+    // nothing changed, so there is nothing to publish
+    if (!commit) return undefined
     return this.pushWithRetry()
   }
 }

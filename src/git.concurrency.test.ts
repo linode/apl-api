@@ -45,6 +45,7 @@ describeStress('git under concurrent writes', () => {
   let gitModule: typeof import('src/git')
   let root: Git
   let rootStack: OtomiStack
+  let loadFileStore: jest.SpyInstance
 
   beforeAll(async () => {
     rmSync(base, { recursive: true, force: true })
@@ -71,10 +72,34 @@ describeStress('git under concurrent writes', () => {
     rootStack = new Stack()
     rootStack.git = root
     // FileStore loading is not under test
-    jest.spyOn(rootStack, 'loadValues').mockResolvedValue(undefined)
+    const { FileStore } = await import('src/fileStore/file-store')
+    loadFileStore = jest.spyOn(FileStore, 'load').mockImplementation(async () => new FileStore())
   })
 
   afterAll(() => rmSync(base, { recursive: true, force: true }))
+
+  it('reports when a rebase merged other changes into the files a session changed', async () => {
+    const { writeFileSync } = require('fs')
+    const lines = (a: string, b: string) => [a, ...Array.from({ length: 10 }, (_, i) => `keep${i}`), b, ''].join('\n')
+    const session = (id: string) => gitModule.getWorktreeRepo(root, join(base, 'sessions', id), branch)
+    const seed = await session('merge-seed')
+    writeFileSync(join(seed.path, 'env/shared.yaml'), lines('a: 0', 'b: 0'))
+    await seed.save('editor@test')
+    await root.removeWorktree(seed.path)
+
+    // both start from the seed commit and edit different lines of the same file
+    const first = await session('merge-first')
+    const second = await session('merge-second')
+    const other = await session('merge-other')
+    writeFileSync(join(first.path, 'env/shared.yaml'), lines('a: 1', 'b: 0'))
+    writeFileSync(join(second.path, 'env/shared.yaml'), lines('a: 0', 'b: 1'))
+    writeFileSync(join(other.path, 'env/other.yaml'), 'c: 1\n')
+
+    expect((await first.save('editor@test'))?.mergedOtherChanges).toBe(false)
+    expect((await second.save('editor@test'))?.mergedOtherChanges).toBe(true)
+    expect((await other.save('editor@test'))?.mergedOtherChanges).toBe(false)
+    for (const s of [first, second, other]) await root.removeWorktree(s.path)
+  })
 
   it('handles concurrent requests without git errors or lost commits', async () => {
     const userVisible: Failure[] = [] // thrown out of the request
@@ -152,7 +177,6 @@ describeStress('git under concurrent writes', () => {
     await rootStack.requestSync()
     const leftoverBranches = (await root.git.branchLocal()).all.filter((b) => b !== branch)
     const remoteHead = (await simpleGit(remotePath).revparse(branch)).trim()
-    // the commit whose content Root's FileStore holds; Root's checkout itself may lag behind
     const rootHead = root.commitSha
 
     const summary = (failures: Failure[]) => countBy(failures, (f) => `${f.where}: ${f.message}`)
@@ -165,7 +189,7 @@ describeStress('git under concurrent writes', () => {
           lostCommits: lost,
           rootInSync: rootHead === remoteHead,
           leftoverBranches: leftoverBranches.length,
-          reloads: (rootStack.loadValues as jest.Mock).mock.calls.length,
+          reloads: loadFileStore.mock.calls.length,
         },
         null,
         2,
@@ -176,6 +200,7 @@ describeStress('git under concurrent writes', () => {
     expect(logged).toEqual([])
     expect(lost).toEqual([])
     expect(rootHead).toBe(remoteHead)
+    expect(rootStack.fileStore.commitSha).toBe(remoteHead)
     expect(leftoverBranches).toEqual([])
   })
 })
