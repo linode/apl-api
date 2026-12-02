@@ -9,8 +9,9 @@ import {
   User,
 } from 'src/otomi-models'
 import OtomiStack from 'src/otomi-stack'
-import { loadSpec } from './app'
+import { getAppList, loadSpec } from './app'
 import { BadRequestError, NotExistError, ValidationError } from './error'
+import { FileStore as AppFileStore } from './fileStore/file-store'
 import { pathExists, unlink } from 'fs-extra'
 import { Git } from './git'
 import { extractRepositoryRefs, getAuthenticatedGitClient } from './utils/codeRepoUtils'
@@ -72,6 +73,7 @@ jest.mock('./k8s-operations', () => {
     getUserSecretFromK8s: (...args: any[]) => mockGetUserSecretFromK8s(...args),
     readUserSecretsFromK8s: (...args: any[]) => mockReadUserSecretsFromK8s(...args),
     getSecretValues: jest.fn().mockResolvedValue({ adminPassword: 'test-admin-password' }),
+    getKubernetesVersion: jest.fn().mockResolvedValue('1.33.0'),
   }
 })
 
@@ -186,6 +188,28 @@ function createTestService(otomiStack: OtomiStack, teamId: string, name: string,
   }
   otomiStack.fileStore.setTeamResource(service)
 }
+
+describe('Dex app', () => {
+  it('is listed and available to platform administrators but not teams', async () => {
+    const stack = new OtomiStack()
+    await stack.init()
+    stack.fileStore = new AppFileStore()
+    stack.fileStore.set('env/apps/dex.yaml', {
+      kind: 'AplApp',
+      metadata: { name: 'dex' },
+      spec: { enabled: false, replicas: 2 },
+    })
+    jest.spyOn(stack, 'getAppList').mockResolvedValue(['dex'])
+    jest.spyOn(stack, 'filterExcludedApp').mockImplementation(async (apps) => apps)
+
+    expect(getAppList()).toContain('dex')
+    expect(stack.getApp('dex')).toEqual({ id: 'dex', values: { enabled: false, replicas: 2 } })
+    expect(await stack.getApps()).toEqual([{ id: 'dex', enabled: false }])
+    expect(await stack.getTeamApps('admin')).toEqual([{ id: 'dex', enabled: false }])
+    expect(await stack.getTeamApps('example')).toEqual([])
+    expect(stack.getCore().appsInfo['dex'].title).toBe('Dex')
+  })
+})
 
 describe('Data validation', () => {
   let otomiStack: OtomiStack
@@ -1578,6 +1602,73 @@ describe('Users tests', () => {
       expect(result).toEqual([{ id: 'uuid-1', teams: ['blue', 'red'] }])
       expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
       expect(otomi.doDeployments).not.toHaveBeenCalled()
+    })
+
+    it('editTeamUsers skips unchanged static and team-admin records in a full directory batch', async () => {
+      mockListDexPasswords.mockResolvedValue([
+        dexPassword({
+          userId: 'platform-admin',
+          email: 'platform-admin@example.com',
+          groups: ['platform-admin', 'admin'],
+        }),
+        dexPassword({ userId: 'team-admin', email: 'team-admin@example.com', groups: ['team-admin', 'team-blue'] }),
+        dexPassword({ userId: 'other-user', email: 'other@example.com', groups: ['team-red'] }),
+      ])
+      mockUpdateDexPassword.mockImplementation(async ({ email }) => {
+        if (email === 'platform-admin@example.com')
+          throw new Error('static passwords: read-only cannot update password')
+      })
+      const otomi = await getTestStack('dex')
+      createTestTeam(otomi, 'blue')
+      createTestTeam(otomi, 'red')
+      const sessionUserArg = {
+        isPlatformAdmin: false,
+        isTeamAdmin: true,
+        email: 'team-admin@example.com',
+        teams: ['blue'],
+      } as SessionUser
+      const data = [
+        { id: 'platform-admin', teams: [] },
+        { id: 'team-admin', teams: ['blue'] },
+        { id: 'other-user', teams: ['red', 'blue'] },
+      ]
+
+      await expect(otomi.editTeamUsers(data, sessionUserArg)).resolves.toEqual(data)
+
+      expect(mockUpdateDexPassword).toHaveBeenCalledTimes(1)
+      expect(mockUpdateDexPassword).toHaveBeenCalledWith({
+        email: 'other@example.com',
+        newGroups: ['team-red', 'team-blue'],
+      })
+      expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
+    })
+
+    it('editTeamUsers treats reordered memberships as unchanged', async () => {
+      mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-red', 'team-blue'] })])
+      const otomi = await getTestStack('dex')
+      createTestTeam(otomi, 'blue')
+      createTestTeam(otomi, 'red')
+      const sessionUserArg = { isPlatformAdmin: true } as SessionUser
+      const data = [{ id: 'uuid-1', teams: ['blue', 'red'] }]
+
+      await expect(otomi.editTeamUsers(data, sessionUserArg)).resolves.toEqual(data)
+
+      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
+    })
+
+    it('editTeamUsers clears memberships while preserving the team-admin role', async () => {
+      mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-admin', 'team-blue'] })])
+      const otomi = await getTestStack('dex')
+      const sessionUserArg = { isPlatformAdmin: true } as SessionUser
+
+      await expect(otomi.editTeamUsers([{ id: 'uuid-1', teams: [] }], sessionUserArg)).resolves.toEqual([
+        { id: 'uuid-1', teams: [] },
+      ])
+
+      expect(mockUpdateDexPassword).toHaveBeenCalledWith({
+        email: 'existing@example.com',
+        newGroups: ['team-admin'],
+      })
     })
 
     it('editTeamUsers rejects a request that omits teams instead of wiping all groups in Dex', async () => {
