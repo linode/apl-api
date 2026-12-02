@@ -1790,7 +1790,12 @@ export default class OtomiStack {
 
     const updatedUser: User = { ...existingUser, teams: userData.teams }
     this.validateUserTeamsExist(updatedUser)
-    await updateDexPassword({ email: match.email, newGroups: deriveDexGroups(updatedUser) })
+    // Unchanged records may include the read-only static bootstrap admin.
+    if (!isEqual(new Set(existingUser.teams), new Set(updatedUser.teams))) {
+      const newGroups = deriveDexGroups(updatedUser)
+      await updateDexPassword({ email: match.email, newGroups })
+      match.groups = newGroups
+    }
     return { id: updatedUser.id!, teams: updatedUser.teams || [] }
   }
 
