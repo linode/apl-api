@@ -2823,18 +2823,25 @@ describe('getTestRepoConnect', () => {
   })
 })
 
-describe('reloadIfSyncing', () => {
-  test('makes a running sync run once more, because loadValues() can drop the published write', () => {
-    const root = new OtomiStack()
-    ;(root as any).syncing = Promise.resolve()
-    root.reloadIfSyncing()
-    expect((root as any).syncAgain).toBe(true)
+describe('reloadAfterPublish', () => {
+  let root: OtomiStack
+  beforeEach(() => {
+    root = new OtomiStack()
+    const { FileStore } = require('./fileStore/file-store')
+    root.fileStore = new FileStore()
+    root.fileStore.commitSha = 'loaded'
   })
 
-  test('does nothing when no sync is running', () => {
-    const root = new OtomiStack()
-    root.reloadIfSyncing()
+  test('makes the next sync reload, because the in-memory update can differ from git', () => {
+    root.reloadAfterPublish()
+    expect(root.fileStore.commitSha).toBeUndefined()
     expect((root as any).syncAgain).toBe(false)
+  })
+
+  test('makes a running sync run once more, because loadValues() can drop the published write', () => {
+    ;(root as any).syncing = Promise.resolve()
+    root.reloadAfterPublish()
+    expect((root as any).syncAgain).toBe(true)
   })
 })
 

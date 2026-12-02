@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'path'
 import { CheckRepoActions, CleanOptions, CommitResult, ResetMode, simpleGit, SimpleGit } from 'simple-git'
 import { cleanEnv, GIT_LOCAL_PATH, GIT_PASSWORD, GIT_PUSH_RETRIES } from 'src/validators'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { GitPullError } from './error'
+import { GitConflictError, GitPullError } from './error'
 import { getAuthenticatedUrl, getProtocol, getUrl } from './git/connect'
 import { Core, GitConfig } from './otomi-models'
 import { getSanitizedErrorMessage, removeBlankAttributes, sanitizeGitPassword } from './utils'
@@ -187,6 +187,8 @@ export class Git {
       // Git fetch ensures that local git repository is synced with remote repository
       await this.git.fetch({})
       await this.git.checkout(this.branch)
+      // sessions share this config, and the identity may have changed since the clone
+      await this.addConfig()
     }
     this.commitSha = await this.getCommitSha()
   }
@@ -341,7 +343,7 @@ export class Git {
         Git.latestSha = sha
         return
       } catch (e) {
-        if (e instanceof GitPullError) throw e
+        if (e instanceof GitConflictError) throw e
         const commands = sanitizeGitPassword(JSON.stringify(e.task?.commands))
         debug(`Push attempt failed (fetch ${fetches}): ${getSanitizedErrorMessage(e)} for command ${commands}`)
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -356,7 +358,7 @@ export class Git {
       await this.git.rebase([base])
     } catch (e) {
       await this.git.rebase(['--abort']).catch(() => undefined)
-      throw new GitPullError(`Another change edited the same lines: ${getSanitizedErrorMessage(e)}`)
+      throw new GitConflictError(getSanitizedErrorMessage(e))
     }
   }
 

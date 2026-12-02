@@ -43,6 +43,12 @@ export class GitError extends OtomiError {
   }
 }
 export class GitPullError extends GitError {}
+export class GitConflictError extends GitError {
+  public constructor(err?: string) {
+    super(err)
+    this.publicMessage = 'Another change edited the same lines. Reload and try again.'
+  }
+}
 export class PublicUrlExists extends OtomiError {
   public constructor(err?: string) {
     super('The URL is already in use', err)

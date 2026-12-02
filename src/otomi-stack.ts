@@ -2495,7 +2495,7 @@ export default class OtomiStack {
         rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
       }
 
-      rootStack.reloadIfSyncing()
+      rootStack.reloadAfterPublish()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -2517,7 +2517,7 @@ export default class OtomiStack {
 
       rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
 
-      rootStack.reloadIfSyncing()
+      rootStack.reloadAfterPublish()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -2541,7 +2541,7 @@ export default class OtomiStack {
         rootStack.fileStore.delete(filePath)
       }
 
-      rootStack.reloadIfSyncing()
+      rootStack.reloadAfterPublish()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
@@ -3048,8 +3048,10 @@ export default class OtomiStack {
     return this.syncing
   }
 
-  /** A running sync can swap in a FileStore without the write that was just published, so it runs once more. */
-  reloadIfSyncing(): void {
+  /** The in-memory update can differ from git, for example after a merge, so the next sync reloads. */
+  reloadAfterPublish(): void {
+    this.fileStore.commitSha = undefined
+    // the running sync can swap in a FileStore without this write
     if (this.syncing) this.syncAgain = true
   }
 

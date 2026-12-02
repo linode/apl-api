@@ -103,7 +103,7 @@ The table lists every change.
 | Session retry         | Rebase onto `Git.latestSha` locally when another session here pushed since the last try; fetch otherwise. Only fetches count toward `GIT_PUSH_RETRIES`. A rebase conflict fails right away | Fetch on every attempt; every 3rd attempt the Root recovery          | See "Push contention" below                                                                                                                  |
 | Worktree config       | No `addConfig()` per worktree                                                                                                                                                              | `addConfig()` per worktree                                           | Worktrees already share Root's `.git/config`                                                                                                 |
 | After publish         | No Root git operation. Root's FileStore is updated in memory as before                                                                                                                     | `rootStack.git.git.pull()`                                           | Root lagging behind is fine: new worktrees start from `latestSha`                                                                            |
-| `fileStore.commitSha` | The commit the FileStore was loaded from                                                                                                                                                   | -                                                                    | A sync reloads whenever Root's checkout is ahead of it, also when an earlier reload failed                                                   |
+| `fileStore.commitSha` | The commit the FileStore was loaded from. A publish clears it                                                                                                                              | -                                                                    | A sync reloads whenever it differs from Root's checkout: after a publish, and after a failed reload                                          |
 | `latestSha` sync      | A Root sync moves `latestSha` to the synced commit, unless a session pushed during the sync. A git config change clears it                                                                 | -                                                                    | New sessions start from what the FileStore shows, not from an older commit of ours                                                           |
 | Empty save            | `save()` skips the push when there was nothing to commit                                                                                                                                   | Pushed anyway                                                        | Nothing to publish                                                                                                                           |
 | Workload delete       | Removes the workload, values and managed values files from the FileStore                                                                                                                   | Removed only the workload file                                       | The FileStore must match what we pushed, now that our own pushes no longer trigger a reload                                                  |
@@ -125,7 +125,7 @@ This approach is based on [Scaling Git at OpenAI](https://openai.com/index/scali
 
 ### Keeping the FileStore in memory
 
-After a publish we update Root's FileStore in memory, so the user sees the change right away. The next sync still reloads the FileStore, because Root's checkout is behind the remote after our own push. That reload repairs anything the in-memory update got wrong, for example when git merged two edits to the same file.
+After a publish we update Root's FileStore in memory, so the user sees the change right away. The next sync still reloads the FileStore. A publish clears `fileStore.commitSha`, so the sync reloads even when it already pulled that commit. That reload repairs anything the in-memory update got wrong, for example when git merged two edits to the same file.
 
 The reload had a race: a write that landed during the reload disappeared from memory until the next sync. Now a publish during a sync makes that sync run once more, so the write is loaded before the sync ends.
 
@@ -144,7 +144,7 @@ The sync checks the checkout and the FileStore separately. If a reload fails aft
 
 ## Consequences
 
-- Two writes to the same lines of a file now fail with an error, without retrying. The old code silently kept one side.
+- Two writes to the same lines of a file now fail with a 409, without retrying. The message asks the user to reload and try again. The old code silently kept one side.
 - There are more push attempts than before. A rejected push is cheap for git-server, though not free.
 - `latestSha` is kept in memory. After a restart the first session starts from Root's branch and fetches before pushing.
 - Root's checkout can run behind the remote until the next periodic sync. Reads are not affected, because they come from the FileStore.

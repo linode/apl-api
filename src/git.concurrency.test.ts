@@ -88,8 +88,8 @@ describeStress('git under concurrent writes', () => {
     writeFileSync(join(second.path, 'env/conflict.yaml'), 'value: second\n')
 
     await first.save('editor@test')
-    const { GitPullError } = await import('src/error')
-    await expect(second.save('editor@test')).rejects.toBeInstanceOf(GitPullError)
+    const { GitConflictError } = await import('src/error')
+    await expect(second.save('editor@test')).rejects.toBeInstanceOf(GitConflictError)
     for (const s of [first, second]) await root.removeWorktree(s.path)
   })
 
@@ -113,7 +113,7 @@ describeStress('git under concurrent writes', () => {
         session = await gitModule.getWorktreeRepo(root, join(base, 'sessions', id), branch)
         const file = `env/teams/${team}/netpols/np.yaml`
         await session.writeFile(file, { kind: 'AplTeamNetworkControl', metadata: { name: team }, spec: { round } })
-        if (await session.save('editor@test')) rootStack.reloadIfSyncing()
+        if (await session.save('editor@test')) rootStack.reloadAfterPublish()
         expectedFiles.push(file)
       } catch (e) {
         userVisible.push({ where: session ? 'save/publish' : 'worktree add', message: firstLine(e) })
