@@ -22,6 +22,7 @@ export interface AppJWTPayload extends JWTPayload {
   sub: string
   groups: string[]
   roles: string[]
+  authTime?: number
 }
 
 export async function verifyJwt(token: string): Promise<AppJWTPayload> {
@@ -45,6 +46,7 @@ export async function verifyJwt(token: string): Promise<AppJWTPayload> {
       sub: payload.sub,
       groups: (payload.groups as string[]) || [],
       roles: (payload.roles as string[]) || [],
+      authTime: typeof payload.auth_time === 'number' ? payload.auth_time : undefined,
     }
   } catch (error: any) {
     debug('JWT verification failed:', error.message)
