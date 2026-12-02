@@ -328,8 +328,8 @@ export class Git {
   static latestSha?: string
 
   /** Puts the session commit on top of the remote branch and pushes it. See docs/adr/0003-git-concurrency.md. */
-  async pushWithRetry(): Promise<PushedCommit | undefined> {
-    if (!this.url) return undefined
+  async pushWithRetry(): Promise<PushedCommit> {
+    if (!this.url) return this.localCommit()
     if (this.isRootClone()) throw new Error('Root never pushes; only sessions do')
     const sessionCommit = (await this.getCommitSha()).trim()
     let lastSeen: string | undefined
@@ -368,15 +368,22 @@ export class Git {
     return files.split('\n').filter(Boolean)
   }
 
+  /** Without a remote there is nothing to push, so the local commit counts as published. */
+  private async localCommit(): Promise<PushedCommit> {
+    const sha = (await this.getCommitSha()).trim()
+    const parent = (await this.git.revparse('HEAD~1')).trim()
+    return { sha, parent, mergedOtherChanges: false }
+  }
+
   /** Fetches into this worktree's own FETCH_HEAD only, so no ref shared between worktrees is written. */
   private async fetchRemoteBranch(): Promise<string> {
     await this.git.raw(['fetch', '--refmap=', this.urlAuth, `refs/heads/${this.branch}`])
     return (await this.git.revparse('FETCH_HEAD')).trim()
   }
 
+  /** Returns undefined when there was nothing to commit. */
   async save(editor: string): Promise<PushedCommit | undefined> {
     const { commit } = await this.commit(editor)
-    // nothing changed, so there is nothing to publish
     if (!commit) return undefined
     return this.pushWithRetry()
   }

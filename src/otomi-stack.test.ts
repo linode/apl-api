@@ -2849,9 +2849,30 @@ describe('trackPublishedCommit', () => {
     expect(root.fileStore.commitSha).toBe('loaded')
   })
 
-  test('stays during a sync, because loadValues() replaces the FileStore without this change', () => {
+  test('stays during a sync and makes the sync run once more, because loadValues() can drop this change', () => {
     ;(root as any).syncing = Promise.resolve()
     root.trackPublishedCommit(pushed('loaded', 'mine'))
     expect(root.fileStore.commitSha).toBe('loaded')
+    expect((root as any).syncAgain).toBe(true)
+  })
+})
+
+describe('requestSync', () => {
+  test('reloads the FileStore when an earlier load failed after the checkout was already updated', async () => {
+    const root = new OtomiStack()
+    root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+    root.git.commitSha = 'remote'
+    jest.spyOn(root.git, 'isRootClone').mockReturnValue(true)
+    const { FileStore } = require('./fileStore/file-store')
+    root.fileStore = new FileStore()
+    root.fileStore.commitSha = 'old'
+    jest.spyOn(require('src/git/connect'), 'default').mockResolvedValue('remote')
+    const pull = jest.spyOn(root.git, 'pull')
+    const loadValues = jest.spyOn(root, 'loadValues').mockResolvedValue(undefined)
+
+    await root.requestSync()
+
+    expect(pull).not.toHaveBeenCalled()
+    expect(loadValues).toHaveBeenCalled()
   })
 })

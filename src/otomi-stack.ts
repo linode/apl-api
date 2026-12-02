@@ -316,7 +316,7 @@ export default class OtomiStack {
   }
 
   getRepoPath() {
-    if (env.isTest || this.sessionId === undefined) return env.GIT_LOCAL_PATH
+    if (env.isTest || this.sessionId === 'main') return env.GIT_LOCAL_PATH
     return `${rootPath}/${this.sessionId}`
   }
 
@@ -2488,6 +2488,8 @@ export default class OtomiStack {
     try {
       // Commit and push Git changes
       const pushed = await this.git.save(this.editor!)
+      // nothing was committed, so these records can be older than what Root holds
+      if (!pushed) return
 
       for (const aplRecord of aplRecords) {
         rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
@@ -2510,6 +2512,8 @@ export default class OtomiStack {
     try {
       // Commit and push Git changes
       const pushed = await this.git.save(this.editor!)
+      // nothing was committed, so these records can be older than what Root holds
+      if (!pushed) return
 
       rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
 
@@ -2530,6 +2534,8 @@ export default class OtomiStack {
     try {
       // Commit and push Git changes
       const pushed = await this.git.save(this.editor!)
+      // nothing was committed, so these records can be older than what Root holds
+      if (!pushed) return
 
       for (const filePath of filePaths) {
         rootStack.fileStore.delete(filePath)
@@ -3043,19 +3049,28 @@ export default class OtomiStack {
   }
 
   /** Moves the FileStore's commit along with our own pushes, so the next sync skips a reload it doesn't need. */
-  trackPublishedCommit(pushed: PushedCommit | undefined): void {
-    if (!pushed || pushed.mergedOtherChanges || this.syncing || pushed.parent !== this.fileStore.commitSha) return
+  trackPublishedCommit(pushed: PushedCommit): void {
+    if (this.syncing) {
+      // the running sync can swap in a FileStore without this write, so it runs once more
+      this.syncAgain = true
+      return
+    }
+    if (pushed.mergedOtherChanges || pushed.parent !== this.fileStore.commitSha) return
     this.fileStore.commitSha = pushed.sha
   }
 
   private async syncWithGit(): Promise<void> {
     const latest = await getLatestRemoteCommitSha(this.git)
-    if (!latest || latest === this.git.commitSha) return
+    if (!latest) return
+    if (latest !== this.git.commitSha) await this.pullLatest()
+    if (this.git.commitSha !== this.fileStore.commitSha) await this.loadValues()
+  }
+
+  private async pullLatest(): Promise<void> {
     debug('Local values differentiate from Git repository, retrieving latest values')
     // Remove all .dec files
     await this.git.git.clean([CleanOptions.FORCE, CleanOptions.IGNORED_ONLY, CleanOptions.RECURSIVE])
     await this.git.pull()
-    if (this.git.commitSha !== this.fileStore.commitSha) await this.loadValues()
   }
 
   private async unlockApi() {

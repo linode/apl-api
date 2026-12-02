@@ -108,7 +108,7 @@ The table lists every change.
 | `latestSha` sync      | A Root sync moves `latestSha` to the synced commit, unless a session pushed during the sync. A git config change clears it                             | -                                                                    | New sessions start from what the FileStore shows, not from an older commit of ours                                                                                   |
 | Empty save            | `save()` skips the push when there was nothing to commit                                                                                               | Pushed anyway                                                        | Nothing to publish                                                                                                                                                   |
 | Workload delete       | Removes the workload, values and managed values files from the FileStore                                                                               | Removed only the workload file                                       | The FileStore must match what we pushed, now that our own pushes no longer trigger a reload                                                                          |
-| `checkAgainstGit`     | Catches a failed sync and logs it                                                                                                                      | Threw after retries                                                  | It runs from `setInterval`; an unhandled rejection stopped the process (seen on a cluster)                                                                           |
+| `checkAgainstGit`     | Catches and logs any failure of the periodic check                                                                                                     | Threw after retries                                                  | It runs from `setInterval`; an unhandled rejection stopped the process (seen on a cluster)                                                                           |
 | `GIT_PUSH_RETRIES`    | Default 20                                                                                                                                             | Default 12                                                           | At 12, 5–7 of 60 stress requests still failed                                                                                                                        |
 | Guards                | `pull()` throws on a session; `pushWithRetry()` and `requestSync()` throw on the wrong clone                                                           | "Root only" comments                                                 | The rule is enforced instead of documented                                                                                                                           |
 
@@ -128,9 +128,13 @@ This approach is based on [Scaling Git at OpenAI](https://openai.com/index/scali
 
 After a publish we update Root's FileStore in memory. We used to reload it anyway on the next sync, because Root's commit never matched the remote after our own push. That reload is expensive and opens a race: a write that lands during the reload disappears from memory until the next sync.
 
-Root now tracks two commits. `git.commitSha` is Root's checkout on disk, and `fileStore.commitSha` is the commit the FileStore holds. When a push was built directly on `fileStore.commitSha`, `trackPublishedCommit` moves it to the pushed commit. The next sync still updates the checkout on disk, so the files in the pod match the remote when we debug. It skips the reload, because the FileStore already holds that commit. `fileStore.commitSha` doesn't move during a sync, because `loadValues()` would replace the FileStore without that write.
+Root now tracks two commits. `git.commitSha` is Root's checkout on disk, and `fileStore.commitSha` is the commit the FileStore holds. When a push was built directly on `fileStore.commitSha`, `trackPublishedCommit` moves it to the pushed commit. The next sync still updates the checkout on disk, so the files in the pod match the remote when we debug. It skips the reload, because the FileStore already holds that commit. `fileStore.commitSha` doesn't move during a sync, because `loadValues()` could replace the FileStore without that write. Instead the sync runs once more and loads it.
 
 This only works if the FileStore holds exactly what we pushed. A rebase can break that. When two requests edit different lines of the same file, git merges both edits, but memory only has the last request's version. After the push we compare our files with what the session committed. If they differ, `fileStore.commitSha` stays where it is and the next sync reloads.
+
+A save with nothing to commit doesn't touch Root's FileStore. Its records can be older than what Root already holds.
+
+The sync checks the checkout and the FileStore separately. If a reload fails after the checkout was updated, the next sync still reloads.
 
 ## Considered Options
 
@@ -145,7 +149,8 @@ This only works if the FileStore holds exactly what we pushed. A rebase can brea
 - There are more push attempts than before. A rejected push is cheap for git-server, though not free.
 - `latestSha` is kept in memory. After a restart the first session starts from Root's branch and fetches before pushing.
 - Root's checkout can run behind the remote until the next periodic sync. Reads are not affected, because they come from the FileStore.
-- A write that lands while a sync reloads the FileStore still disappears from memory until the next sync. This already happened before. It's now rare, because only changes from outside the pod trigger a reload. Replaying those writes after the reload would close it.
+- A write that lands while a sync reloads the FileStore is missing from memory for a moment. The same sync then runs once more and loads it.
+- After a merged edit, Root reloads on the next sync. Until then a new request can see the old content and overwrite the merged edit. The old code had the same window.
 - Every write must update the FileStore with all the files it pushed. A missing file stays wrong in memory until something outside the pod pushes or the pod restarts.
 - Fetch and push pass the authenticated URL as an argument, so the git password shows up in `ps` inside the pod. It already did through the `origin` URL. We accept this, because anyone who can run `ps` in the pod can also read its environment.
 - The session branch is now deleted together with its worktree. Branches left behind by a crash stay until someone cleans them up.

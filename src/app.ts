@@ -51,14 +51,16 @@ type OtomiSpec = {
 }
 
 // get the latest commit from Git and checks it against the local values
+// runs from setInterval: a rejection here would stop the process
 const checkAgainstGit = async () => {
-  const otomiStack = await getSessionStack()
-  await otomiStack.updateGitConfig()
-  await otomiStack.refreshGitClient()
-  // runs from setInterval: a rejection here would stop the process
-  await otomiStack
-    .requestSync()
-    .catch((e) => debug(`Root sync failed, retried on next check: ${getSanitizedErrorMessage(e)}`))
+  try {
+    const otomiStack = await getSessionStack()
+    await otomiStack.updateGitConfig()
+    await otomiStack.refreshGitClient()
+    await otomiStack.requestSync()
+  } catch (e) {
+    debug(`Git check failed, retried on next check: ${getSanitizedErrorMessage(e)}`)
+  }
 }
 
 const resourceStatus = async (errorSet) => {

@@ -122,7 +122,8 @@ describeStress('git under concurrent writes', () => {
         session = await gitModule.getWorktreeRepo(root, join(base, 'sessions', id), branch)
         const file = `env/teams/${team}/netpols/np.yaml`
         await session.writeFile(file, { kind: 'AplTeamNetworkControl', metadata: { name: team }, spec: { round } })
-        rootStack.trackPublishedCommit(await session.save('editor@test'))
+        const pushed = await session.save('editor@test')
+        if (pushed) rootStack.trackPublishedCommit(pushed)
         expectedFiles.push(file)
       } catch (e) {
         userVisible.push({ where: session ? 'save/publish' : 'worktree add', message: firstLine(e) })
