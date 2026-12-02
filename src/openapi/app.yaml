@@ -8,6 +8,7 @@ AppList:
     - argocd
     - cert-manager
     - cnpg
+    - dex
     - external-dns
     - external-secrets
     - gitea
