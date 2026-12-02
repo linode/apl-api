@@ -111,16 +111,6 @@ GET http://localhost:8080/api/mock/1  # Mock user 1
 
 ## Development Guide
 
-### Offline User Data
-
-When Kubernetes is unreachable in development mode, user reads fall back to
-SealedSecret manifests in Git. This fallback only supports plaintext offline
-fixtures. Encrypted user manifests cannot be decrypted locally; user reads return
-`503` with an explanatory error rather than parsing ciphertext as user data.
-Connect to the cluster using a working kubeconfig to read the decrypted Secrets
-in `apl-users`. Do not replace encrypted manifests in a real values repository
-with plaintext fixtures.
-
 ### Adding New Endpoints
 
 1. **Define in OpenAPI** (`src/openapi/*.yaml`):
