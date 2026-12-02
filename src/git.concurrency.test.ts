@@ -74,6 +74,7 @@ describeStress('git under concurrent writes', () => {
     // FileStore loading is not under test
     const { FileStore } = await import('src/fileStore/file-store')
     loadFileStore = jest.spyOn(FileStore, 'load').mockImplementation(async () => new FileStore())
+    await rootStack.loadValues()
   })
 
   afterAll(() => rmSync(base, { recursive: true, force: true }))
