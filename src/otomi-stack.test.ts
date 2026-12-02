@@ -9,8 +9,9 @@ import {
   User,
 } from 'src/otomi-models'
 import OtomiStack from 'src/otomi-stack'
-import { loadSpec } from './app'
+import { getAppList, loadSpec } from './app'
 import { BadRequestError, NotExistError, ValidationError } from './error'
+import { FileStore as AppFileStore } from './fileStore/file-store'
 import { pathExists, unlink } from 'fs-extra'
 import { Git } from './git'
 import { extractRepositoryRefs, getAuthenticatedGitClient } from './utils/codeRepoUtils'
@@ -72,6 +73,7 @@ jest.mock('./k8s-operations', () => {
     getUserSecretFromK8s: (...args: any[]) => mockGetUserSecretFromK8s(...args),
     readUserSecretsFromK8s: (...args: any[]) => mockReadUserSecretsFromK8s(...args),
     getSecretValues: jest.fn().mockResolvedValue({ adminPassword: 'test-admin-password' }),
+    getKubernetesVersion: jest.fn().mockResolvedValue('1.33.0'),
   }
 })
 
@@ -186,6 +188,28 @@ function createTestService(otomiStack: OtomiStack, teamId: string, name: string,
   }
   otomiStack.fileStore.setTeamResource(service)
 }
+
+describe('Dex app', () => {
+  it('is listed and available to platform administrators but not teams', async () => {
+    const stack = new OtomiStack()
+    await stack.init()
+    stack.fileStore = new AppFileStore()
+    stack.fileStore.set('env/apps/dex.yaml', {
+      kind: 'AplApp',
+      metadata: { name: 'dex' },
+      spec: { enabled: false, replicas: 2 },
+    })
+    jest.spyOn(stack, 'getAppList').mockResolvedValue(['dex'])
+    jest.spyOn(stack, 'filterExcludedApp').mockImplementation(async (apps) => apps)
+
+    expect(getAppList()).toContain('dex')
+    expect(stack.getApp('dex')).toEqual({ id: 'dex', values: { enabled: false, replicas: 2 } })
+    expect(await stack.getApps()).toEqual([{ id: 'dex', enabled: false }])
+    expect(await stack.getTeamApps('admin')).toEqual([{ id: 'dex', enabled: false }])
+    expect(await stack.getTeamApps('example')).toEqual([])
+    expect(stack.getCore().appsInfo['dex'].title).toBe('Dex')
+  })
+})
 
 describe('Data validation', () => {
   let otomiStack: OtomiStack
