@@ -1119,6 +1119,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/GiteaUserDeletion'
 
+  '/v1/maintenance/delete-harbor-users':
+    post:
+      operationId: deleteHarborUsers
+      x-eov-operation-handler: v1/maintenance
+      description: Delete all Harbor users except admin, so they can log in again through Dex (Keycloak to Dex migration)
+      x-aclSchema: HarborUserDeletion
+      parameters:
+        - name: dryRun
+          in: query
+          description: Only list the users that would be deleted
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '200':
+          description: Per-user deletion result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HarborUserDeletion'
+
   '/v1/users':
     get:
       operationId: getAllUsers
@@ -2879,6 +2902,8 @@ components:
       $ref: 'keycloakUserImport.yaml#/KeycloakUserImport'
     GiteaUserDeletion:
       $ref: 'giteaUserDeletion.yaml#/GiteaUserDeletion'
+    HarborUserDeletion:
+      $ref: 'harborUserDeletion.yaml#/HarborUserDeletion'
     Netpol:
       $ref: 'netpol.yaml#/Netpol'
     DockerConfig:
