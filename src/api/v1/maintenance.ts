@@ -22,3 +22,13 @@ export const deleteGiteaUsers = async (req: OpenApiRequestExt, res: Response): P
   debug('deleteGiteaUsers', { dryRun })
   res.json(await req.otomi.deleteGiteaUsers(dryRun))
 }
+
+/**
+ * POST /v1/maintenance/delete-harbor-users
+ * Delete Harbor users so they can log in again through Dex
+ */
+export const deleteHarborUsers = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
+  const dryRun = String(req.query.dryRun) === 'true'
+  debug('deleteHarborUsers', { dryRun })
+  res.json(await req.otomi.deleteHarborUsers(dryRun))
+}
