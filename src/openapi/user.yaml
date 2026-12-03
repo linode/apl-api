@@ -58,6 +58,9 @@ SessionUser:
     sub:
       type: string
       description: A user subject.
+    authTime:
+      type: integer
+      description: When the user last entered credentials at the identity provider (auth_time claim, seconds since epoch).
   required:
     - authz
     - isPlatformAdmin
