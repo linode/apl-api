@@ -83,9 +83,9 @@ export function jwtMiddleware(): RequestHandler {
       const payload = await verifyJwt(token)
 
       // Extract user info from verified payload
-      const { email, roles, groups, sub } = payload
+      const { email, roles, groups, sub, authTime } = payload
 
-      req.user = getUser({ email, roles: roles || [], groups: groups || [], sub }, otomi)
+      req.user = getUser({ email, roles: roles || [], groups: groups || [], sub, authTime }, otomi)
 
       return next()
     } catch (error: any) {
