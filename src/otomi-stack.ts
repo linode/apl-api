@@ -79,6 +79,8 @@ import {
   KeycloakUserImportResult,
   GiteaUserDeletion,
   GiteaUserDeletionResult,
+  HarborUserDeletion,
+  HarborUserDeletionResult,
   SessionUser,
   Settings,
   SettingsInfo,
@@ -180,6 +182,14 @@ import {
   GiteaUser,
   isProtectedGiteaUser,
 } from './utils/giteaUtils'
+import {
+  createHarborAdminClient,
+  HARBOR_ADMIN_USERNAME,
+  HarborAdminClient,
+  harborErrorMessage,
+  HarborUser,
+  isProtectedHarborUser,
+} from './utils/harborUtils'
 import { isKnativeSupported } from './utils/k8sUtils'
 import { getV1ObjectFromApl } from './utils/manifests'
 import { hashPassword } from './utils/passwordUtils'
@@ -1473,6 +1483,58 @@ export default class OtomiStack {
     } catch (err) {
       const error = giteaErrorMessage(err)
       console.warn(`Failed to delete Gitea user ${username}: ${error}`)
+      return { username, email, status: 'failed', error }
+    }
+  }
+
+  async deleteHarborUsers(dryRun = false): Promise<HarborUserDeletion> {
+    this.assertHarborUserDeletionAllowed()
+    const harbor = await this.harborAdminClient()
+    const users = (await harbor.listUsers()).filter((user) => !isProtectedHarborUser(user))
+    const results: HarborUserDeletionResult[] = []
+    for (const user of users) {
+      results.push(await this.deleteHarborUser(harbor, user, dryRun))
+    }
+    return { dryRun, results }
+  }
+
+  private assertHarborUserDeletionAllowed(): void {
+    if (env.AUTH_PROVIDER !== 'dex' || !this.isKeycloakEnabled() || !this.isHarborEnabled()) {
+      throw new BadRequestError(
+        'Deleting Harbor users requires Dex as authentication layer, Keycloak enabled and Harbor enabled.',
+      )
+    }
+  }
+
+  private isHarborEnabled(): boolean {
+    try {
+      return !!this.getApp('harbor').values?.enabled
+    } catch {
+      return false
+    }
+  }
+
+  private async harborAdminClient(): Promise<HarborAdminClient> {
+    const platformSecrets = await getSecretValues(PLATFORM_SECRETS_NAME, APL_SECRETS_NAMESPACE)
+    if (!platformSecrets?.adminPassword) {
+      throw new HttpError(500, 'Admin password not found in platform secrets')
+    }
+    return createHarborAdminClient(HARBOR_ADMIN_USERNAME, platformSecrets.adminPassword)
+  }
+
+  private async deleteHarborUser(
+    harbor: HarborAdminClient,
+    { userId, username, email }: HarborUser,
+    dryRun: boolean,
+  ): Promise<HarborUserDeletionResult> {
+    if (dryRun) return { username, email, status: 'dry-run' }
+    try {
+      await harbor.deleteUser(userId)
+      console.info(`Deleted Harbor user ${username}`)
+      return { username, email, status: 'deleted' }
+    } catch (err) {
+      const error = harborErrorMessage(err)
+      console.warn(`Failed to delete Harbor user ${username}: ${error}`)
       return { username, email, status: 'failed', error }
     }
   }
