@@ -55,6 +55,11 @@ describe('JWT claims mapping', () => {
     expect(user.isPlatformAdmin).toBeTruthy()
   })
 
+  test('The auth_time of the token is kept on the session user', () => {
+    const user = getUser({ ...platformAdminJWT, authTime: 1764590000 }, otomiStack)
+    expect(user.authTime).toBe(1764590000)
+  })
+
   test('A user in team-admin group should get teamAdmin role and have isTeamAdmin', () => {
     const user = getUser(teamAdminJWT, otomiStack)
     expect(user.isTeamAdmin).toBeTruthy()

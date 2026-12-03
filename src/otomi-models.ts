@@ -264,6 +264,7 @@ export interface JWT {
   groups: string[]
   roles?: string[]
   sub: string
+  authTime?: number
 }
 
 export interface OpenApiRequestExt extends OpenApiRequest, Session {
