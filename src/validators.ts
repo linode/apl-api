@@ -72,7 +72,7 @@ export const SSO_JWKS_URI = str({
 export const AUTH_PROVIDER = str({
   desc: 'Identity provider apl-api provisions users into: keycloak (default, no-op here) or dex',
   choices: ['keycloak', 'dex'],
-  default: 'keycloak',
+  default: 'dex',
 })
 export const DEX_GRPC_ADDRESS = str({
   desc: 'host:port of the Dex gRPC API. Required when AUTH_PROVIDER=dex.',
