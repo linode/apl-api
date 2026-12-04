@@ -295,7 +295,7 @@ export default class OtomiStack {
   git: Git
   fileStore: FileStore
   private cloudTty: CloudTty
-  private syncing?: Promise<void>
+  private syncing = false
   private syncAgain = false
 
   constructor(editor?: string, sessionId?: string) {
@@ -3095,24 +3095,22 @@ export default class OtomiStack {
     this.isLoaded = true
   }
 
-  /** Brings Root's checkout and FileStore up to date. Runs one sync at a time; callers during a sync share it. */
+  /** Brings Root's checkout and FileStore up to date. Runs one sync at a time; a request during a sync runs it again. */
   async requestSync(): Promise<void> {
     if (!this.git.isRootClone()) throw new Error('Only Root syncs with the remote')
     if (this.syncing) {
       this.syncAgain = true
-      return this.syncing
+      return
     }
-    this.syncing = (async () => {
-      try {
-        do {
-          this.syncAgain = false
-          await this.syncWithGit()
-        } while (this.syncAgain)
-      } finally {
-        this.syncing = undefined
-      }
-    })()
-    return this.syncing
+    this.syncing = true
+    try {
+      do {
+        this.syncAgain = false
+        await this.syncWithGit()
+      } while (this.syncAgain)
+    } finally {
+      this.syncing = false
+    }
   }
 
   /** The in-memory update can differ from git, for example after a merge, so the next sync reloads. */

@@ -1,7 +1,7 @@
 import Debug from 'debug'
 import diff from 'deep-diff'
 import { rmSync } from 'fs'
-import { copy, ensureDir, pathExists, readFile, writeFile } from 'fs-extra'
+import { ensureDir, pathExists, readFile, writeFile } from 'fs-extra'
 import { unlink } from 'fs/promises'
 import { glob } from 'glob'
 import { merge } from 'lodash'
@@ -154,35 +154,15 @@ export class Git {
     return this.path === env.GIT_LOCAL_PATH
   }
 
-  hasRemote(): boolean {
-    return !!this.url
-  }
-
-  async initFromTestFolder(): Promise<void> {
-    // we inflate GIT_LOCAL_PATH from the ./test folder
-    debug(`DEV mode: using local folder values`)
-    await copy(join(process.cwd(), 'test'), env.GIT_LOCAL_PATH, {
-      overwrite: false,
-    })
-    await this.init(false)
-    await this.git.checkoutLocalBranch(this.branch)
-    await this.git.add('.')
-    await this.addConfig()
-    await this.git.commit('initial commit', undefined, this.getOptions())
-  }
-
   async clone(): Promise<void> {
     debug(`Checking if local git repository exists at: ${this.path}`)
     const isRepo = await this.git.checkIsRepo(CheckRepoActions.IS_REPO_ROOT)
     if (!isRepo) {
       debug(`Initializing repo...`)
-      if (process.env.NODE_ENV === 'development' && !this.hasRemote() && this.isRootClone()) {
-        return await this.initFromTestFolder()
-      }
       debug(`Cloning from '${this.url}' to '${this.path}'`)
       await this.git.clone(this.urlAuth, this.path, ['--single-branch', '-b', this.branch])
       await this.addConfig()
-    } else if (this.url) {
+    } else {
       debug('Repo already exists. Checking out correct branch.')
       // Git fetch ensures that local git repository is synced with remote repository
       await this.git.fetch({})
@@ -208,8 +188,6 @@ export class Git {
 
   /** Makes Root's checkout match the remote branch. Root never commits, so a hard reset loses nothing. */
   async pull(): Promise<void> {
-    // test root can't pull as it has no remote
-    if (!this.url) return
     if (!this.isRootClone()) throw new Error('Only Root pulls; sessions rebase in pushWithRetry')
     debug('Syncing with remote')
     const pushedBefore = Git.latestSha
@@ -234,7 +212,6 @@ export class Git {
    * because pushing to `origin` also writes refs/remotes/origin/<branch>, a file all worktrees share.
    */
   async push(): Promise<void> {
-    if (!this.url) return
     debug('Pushing')
     await this.git.push(this.urlAuth, `HEAD:refs/heads/${this.branch}`)
   }
@@ -323,10 +300,6 @@ export class Git {
 
   /** Puts the session commit on top of the remote branch and pushes it. See docs/adr/0003-git-concurrency.md. */
   async pushWithRetry(): Promise<void> {
-    if (!this.url) {
-      Git.latestSha = (await this.getCommitSha()).trim()
-      return
-    }
     if (this.isRootClone()) throw new Error('Root never pushes; only sessions do')
     let lastSeen: string | undefined
     let fetches = 0

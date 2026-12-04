@@ -36,7 +36,7 @@ We use the local git storage that all worktrees already share, instead of the ne
 
 1. **Worktrees start from `Git.latestSha`.** That's the newest commit pushed from this pod, and it's already in the shared object database. A new session starts up to date without a Root pull or a fetch. When a push loses to another session in this pod, the session rebases onto that session's commit locally. It only fetches when someone outside the pod pushed. On a cluster with 45 concurrent writes, this cut ~45 parallel fetches down to 1.
 2. **Root never pushes and never merges.** Root only follows the remote with `fetch` + `reset --hard`. The force push that deleted other sessions' commits is gone. After a publish, Root's FileStore is updated in memory and its checkout isn't touched.
-3. **`requestSync()` runs one sync at a time.** The periodic check is Root's only git writer. Callers during a running sync share it, so Root's checkout never sees two git commands at once.
+3. **`requestSync()` runs one sync at a time.** The periodic check is Root's only git writer. A request during a running sync makes it run once more, so Root's checkout never sees two git commands at once.
 4. **Sessions don't write shared git state.** They fetch into their own `FETCH_HEAD`, push by URL, and don't write `.git/config`. That removed the `cannot lock ref` and `could not lock config file` errors.
 
 ### A write request
@@ -77,7 +77,7 @@ sequenceDiagram
     participant R as Remote (git-server)
 
     T->>O: requestSync()
-    Note over O: one sync at a time,<br/>callers during a sync share it
+    Note over O: one sync at a time,<br/>a request during a sync runs it again
     O->>R: ls-remote: latest commit
     alt remote differs from Root's checkout
         O->>R: fetch
@@ -95,7 +95,7 @@ The table lists every change.
 | Area                  | Now                                                                                                                                                                                        | Replaces                                                             | Why                                                                                                                                          |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Root sync             | `fetch` + `checkout` + `reset --hard origin/<branch>` + `clean`                                                                                                                            | `pull --rebase` with merge/force-push recovery                       | Root never commits, so a reset loses nothing and always succeeds. No merge commits, no force push.                                           |
-| Root sync runs        | `OtomiStack.requestSync()`: one sync at a time; callers during a sync share it and schedule one more run                                                                                   | Uncoordinated pulls from session open, publish and `checkAgainstGit` | One writer for Root's checkout                                                                                                               |
+| Root sync runs        | `OtomiStack.requestSync()`: one sync at a time; a request during a sync schedules one more run                                                                                             | Uncoordinated pulls from session open, publish and `checkAgainstGit` | One writer for Root's checkout                                                                                                               |
 | Root fetch            | No `--depth`                                                                                                                                                                               | `--depth 5`                                                          | `--depth` rewrites `.git/shallow` while session git commands read it: `fatal: shallow file has changed since we read it` (seen on a cluster) |
 | Session open          | No Root pull. Worktree starts from `Git.latestSha`, or Root's branch when there is none yet                                                                                                | `pull` on Root before `worktree add`                                 | `latestSha` is the newest commit pushed from this process. It is already local (shared objects), so no network and no Root writes            |
 | Session fetch         | `fetch --refmap= <url> refs/heads/<branch>` into the worktree's own `FETCH_HEAD`                                                                                                           | `pull origin`                                                        | An empty refmap writes no shared remote-tracking ref                                                                                         |

@@ -3023,7 +3023,7 @@ describe('reloadAfterPublish', () => {
   })
 
   test('makes a running sync run once more, because loadValues() can drop the published write', () => {
-    ;(root as any).syncing = Promise.resolve()
+    ;(root as any).syncing = true
     root.reloadAfterPublish()
     expect((root as any).syncAgain).toBe(true)
   })
