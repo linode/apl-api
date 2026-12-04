@@ -293,7 +293,7 @@ Settings:
               enum:
                 - dex
                 - keycloak
-              default: keycloak
+              default: dex
               description: Which app every consumer authenticates against.
           x-acl:
             platformAdmin: [read-any, update-any]
