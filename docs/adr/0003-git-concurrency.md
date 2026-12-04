@@ -56,10 +56,10 @@ sequenceDiagram
         alt a session in this pod pushed since the last try
             S->>G: rebase onto Git.latestSha (local, no network)
         else
-            S->>R: fetch into own FETCH_HEAD
+            S->>R: fetch refs/heads/#lt;branch#gt; <br/>into own worktree FETCH_HEAD
             S->>S: rebase onto FETCH_HEAD
         end
-        S->>R: push HEAD to the remote branch (by URL)
+        S->>R: push worktree HEAD to refs/heads/#lt;branch#gt;
         R-->>S: accepted, or rejected because another push won
     end
     S->>S: Git.latestSha = pushed commit
@@ -110,6 +110,26 @@ The table lists every change.
 | `checkAgainstGit`     | Catches and logs any failure of the periodic check                                                                                                                                         | Threw after retries                                                  | It runs from `setInterval`; an unhandled rejection stopped the process (seen on a cluster)                                                   |
 | `GIT_PUSH_RETRIES`    | Default 20                                                                                                                                                                                 | Default 12                                                           | At 12, 5–7 of 60 stress requests still failed                                                                                                |
 | Guards                | `pull()` throws on a session; `pushWithRetry()` and `requestSync()` throw on the wrong clone                                                                                               | "Root only" comments                                                 | The rule is enforced instead of documented                                                                                                   |
+
+### `HEAD` and `FETCH_HEAD`
+
+A session works with two git pointers. Each worktree has its own copy of both, in `.git/worktrees/<name>/`, so sessions never write each other's.
+
+|           | `HEAD`                                                                                           | `FETCH_HEAD`                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| Points to | The commit the worktree has checked out. After the session commits, that is the session's commit | The tip of `refs/heads/<branch>` on the remote, as of this worktree's last `fetch` |
+| Moves on  | `commit`, `rebase`                                                                               | `fetch` only                                                                       |
+| Exists    | Always                                                                                           | Only after the worktree's first fetch                                              |
+
+Every session fetches the same ref: `refs/heads/<branch>` on the remote. `<branch>` is the values branch from the git config, `main` by default, so that is normally `refs/heads/main`. Sessions differ only in where the result lands: each one writes its own `FETCH_HEAD`. Two sessions that fetch at different moments can hold different commits there.
+
+`FETCH_HEAD` is not `refs/remotes/origin/<branch>`. That ref is the local copy of the remote branch in the shared `.git`, and all worktrees see the same one. A plain `git fetch origin` would update it. The session fetch names the branch without a destination and passes an empty `--refmap`, so `FETCH_HEAD` is the only thing it writes. A fetch never moves `HEAD` either.
+
+`pushWithRetry()` uses them like this:
+
+1. `HEAD` is the session's commit, which isn't on the remote yet.
+2. The session rebases that commit onto a base: `FETCH_HEAD` after a fetch, or `Git.latestSha` on a local retry. The rebase moves `HEAD`.
+3. The session pushes `HEAD` and stores its SHA in `Git.latestSha`.
 
 ### Push contention
 
