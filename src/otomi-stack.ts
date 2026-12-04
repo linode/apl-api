@@ -2647,28 +2647,21 @@ export default class OtomiStack {
     let res = await listPods(selector)
     let pods = res.items
 
-    // 2. RabbitMQ fallback: workloadName-rabbitmq-cluster
-    if (pods.length === 0) {
-      selector = `${istioKey}=${workloadName}-rabbitmq-cluster`
-      res = await listPods(selector)
-      pods = res.items
-    }
-
-    // 3. Otomi app label
+    // 2. Otomi app label
     if (pods.length === 0) {
       selector = `${otomiKey}=${workloadName}`
       res = await listPods(selector)
       pods = res.items
     }
 
-    // 4. app.kubernetes.io/instance
+    // 3. app.kubernetes.io/instance
     if (pods.length === 0) {
       selector = `${instanceKey}=${workloadName}`
       res = await listPods(selector)
       pods = res.items
     }
 
-    // 5. app.kubernetes.io/name
+    // 4. app.kubernetes.io/name
     if (pods.length === 0) {
       selector = `${nameKey}=${workloadName}`
       res = await listPods(selector)
