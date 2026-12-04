@@ -983,7 +983,7 @@ describe('Users tests', () => {
       }
     }
 
-    it('createUser does not call Dex when AUTH_PROVIDER is keycloak (default)', async () => {
+    it('createUser does not call Dex when AUTH_PROVIDER is keycloak', async () => {
       const otomi = await getTestStack('keycloak')
       await otomi.createUser({
         email: 'newuser@example.com',
@@ -1595,7 +1595,7 @@ describe('Users tests', () => {
       expect(store.get('a@example.com')!.groups).toEqual(['team-admin', 'team-red'])
     })
 
-    it('deleteAplTeam does not call Dex when AUTH_PROVIDER is keycloak (default)', async () => {
+    it('deleteAplTeam does not call Dex when AUTH_PROVIDER is keycloak', async () => {
       const otomi = await getTestStack('keycloak')
 
       await otomi.deleteAplTeam('blue')
@@ -1907,7 +1907,7 @@ describe('Users tests', () => {
       expect(mockTerminateSessionsByUser).toHaveBeenCalledWith('session-user')
     })
 
-    it('logout does not call Dex when AUTH_PROVIDER is keycloak (default)', async () => {
+    it('logout does not call Dex when AUTH_PROVIDER is keycloak', async () => {
       const otomi = await getTestStack('keycloak')
 
       await otomi.logout(sessionUser)
@@ -2003,7 +2003,7 @@ describe('Users tests', () => {
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
     })
 
-    it('resetOwnPassword rejects when AUTH_PROVIDER is keycloak (default)', async () => {
+    it('resetOwnPassword rejects when AUTH_PROVIDER is keycloak', async () => {
       const otomi = await getTestStack('keycloak')
 
       await expect(otomi.resetOwnPassword(sessionUser, 'current-pw', 'brand-new-password')).rejects.toThrow()
