@@ -70,9 +70,9 @@ export const SSO_JWKS_URI = str({
   devDefault: 'https://keycloak.example.com/realms/otomi/protocol/openid-connect/certs',
 })
 export const AUTH_PROVIDER = str({
-  desc: 'Identity provider apl-api provisions users into: keycloak (default, no-op here) or dex',
+  desc: 'Identity provider apl-api provisions users into: dex (default) or keycloak (no-op here)',
   choices: ['keycloak', 'dex'],
-  default: 'keycloak',
+  default: 'dex',
 })
 export const DEX_GRPC_ADDRESS = str({
   desc: 'host:port of the Dex gRPC API. Required when AUTH_PROVIDER=dex.',
