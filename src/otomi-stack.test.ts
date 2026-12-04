@@ -3006,3 +3006,45 @@ describe('getTestRepoConnect', () => {
     expect(unlink).toHaveBeenCalledWith(keyPath)
   })
 })
+
+describe('reloadAfterPublish', () => {
+  let root: OtomiStack
+  beforeEach(() => {
+    root = new OtomiStack()
+    const { FileStore } = require('./fileStore/file-store')
+    root.fileStore = new FileStore()
+    root.fileStore.commitSha = 'loaded'
+  })
+
+  test('makes the next sync reload, because the in-memory update can differ from git', () => {
+    root.reloadAfterPublish()
+    expect(root.fileStore.commitSha).toBeUndefined()
+    expect((root as any).syncAgain).toBe(false)
+  })
+
+  test('makes a running sync run once more, because loadValues() can drop the published write', () => {
+    ;(root as any).syncing = true
+    root.reloadAfterPublish()
+    expect((root as any).syncAgain).toBe(true)
+  })
+})
+
+describe('requestSync', () => {
+  test('reloads the FileStore when an earlier load failed after the checkout was already updated', async () => {
+    const root = new OtomiStack()
+    root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+    root.git.commitSha = 'remote'
+    jest.spyOn(root.git, 'isRootClone').mockReturnValue(true)
+    const { FileStore } = require('./fileStore/file-store')
+    root.fileStore = new FileStore()
+    root.fileStore.commitSha = 'old'
+    jest.spyOn(require('src/git/connect'), 'default').mockResolvedValue('remote')
+    const pull = jest.spyOn(root.git, 'pull')
+    const loadValues = jest.spyOn(root, 'loadValues').mockResolvedValue(undefined)
+
+    await root.requestSync()
+
+    expect(pull).not.toHaveBeenCalled()
+    expect(loadValues).toHaveBeenCalled()
+  })
+})
