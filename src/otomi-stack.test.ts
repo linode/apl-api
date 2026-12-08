@@ -10,7 +10,7 @@ import {
 } from 'src/otomi-models'
 import OtomiStack from 'src/otomi-stack'
 import { getAppList, loadSpec } from './app'
-import { BadRequestError, NotExistError, ValidationError } from './error'
+import { BadRequestError, GitConflictError, NotExistError, ValidationError } from './error'
 import { FileStore as AppFileStore } from './fileStore/file-store'
 import { pathExists, unlink } from 'fs-extra'
 import { Git } from './git'
@@ -3083,5 +3083,36 @@ describe('requestSync', () => {
       jest.spyOn(root.git, 'isRootClone').mockReturnValue(false)
       await expect(root.requestSync()).rejects.toThrow('Only Root syncs')
     })
+  })
+})
+
+describe('publishing after a conflict', () => {
+  const record = { filePath: 'env/teams/demo/settings.yaml', content: {} } as any
+  let session: OtomiStack
+  let requestSync: jest.Mock
+
+  beforeEach(() => {
+    session = new OtomiStack('editor@example.com', 'session-id')
+    session.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+    requestSync = jest.fn().mockResolvedValue(undefined)
+    jest.mocked(require('src/middleware').getSessionStack).mockResolvedValue({ requestSync } as any)
+  })
+
+  test('syncs Root and still reports the conflict', async () => {
+    jest.spyOn(session.git, 'save').mockRejectedValue(new GitConflictError('CONFLICT'))
+    await expect(session.doDeployment(record)).rejects.toBeInstanceOf(GitConflictError)
+    expect(requestSync).toHaveBeenCalled()
+  })
+
+  test('reports the conflict when the sync fails too', async () => {
+    jest.spyOn(session.git, 'save').mockRejectedValue(new GitConflictError('CONFLICT'))
+    requestSync.mockRejectedValue(new Error('fetch failed'))
+    await expect(session.doDeployment(record)).rejects.toBeInstanceOf(GitConflictError)
+  })
+
+  test('does not sync on other errors', async () => {
+    jest.spyOn(session.git, 'save').mockRejectedValue(new Error('disk full'))
+    await expect(session.doDeployment(record)).rejects.toThrow('disk full')
+    expect(requestSync).not.toHaveBeenCalled()
   })
 })

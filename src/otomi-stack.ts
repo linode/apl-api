@@ -21,6 +21,7 @@ import {
   AlreadyExists,
   BadRequestError,
   ForbiddenError,
+  GitConflictError,
   HttpError,
   NotExistError,
   OtomiError,
@@ -2549,12 +2550,26 @@ export default class OtomiStack {
     await this.doDeleteDeployment([filePath])
   }
 
+  /** A conflict means git holds changes the FileStore doesn't have yet, so Root syncs before the user retries. */
+  private async saveToGit(rootStack: OtomiStack): Promise<boolean> {
+    try {
+      return await this.git.save(this.editor!)
+    } catch (e) {
+      if (e instanceof GitConflictError) {
+        await rootStack
+          .requestSync()
+          .catch((err) => debug(`Sync after conflict failed: ${getSanitizedErrorMessage(err)}`))
+      }
+      throw e
+    }
+  }
+
   async doDeployments(aplRecords: AplRecord[]): Promise<void> {
     const rootStack = await getSessionStack()
 
     try {
       // Commit and push Git changes
-      const committed = await this.git.save(this.editor!)
+      const committed = await this.saveToGit(rootStack)
       // nothing was committed, so these records can be older than what Root holds
       if (!committed) return
 
@@ -2575,7 +2590,7 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      const committed = await this.git.save(this.editor!)
+      const committed = await this.saveToGit(rootStack)
       // nothing was committed, so these records can be older than what Root holds
       if (!committed) return
 
@@ -2594,7 +2609,7 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      const committed = await this.git.save(this.editor!)
+      const committed = await this.saveToGit(rootStack)
       // nothing was committed, so these records can be older than what Root holds
       if (!committed) return
 
