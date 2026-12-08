@@ -4,7 +4,6 @@ import { Request, Response } from 'express'
 import { HttpError, OtomiError } from 'src/error'
 import { OpenApiRequest } from 'src/otomi-models'
 import { cleanEnv } from 'src/validators'
-import { cleanSession } from './session'
 
 const env = cleanEnv({})
 
@@ -40,7 +39,5 @@ export function errorMiddleware(e, req: OpenApiRequest, res: Response, next): vo
       msg = e.errors.map((err: any) => err.message).join(', ')
     }
   }
-  const { otomi } = req as any
-  if (otomi?.sessionId && otomi?.sessionId !== 'main') cleanSession(otomi.sessionId as string)
   res.status(code).json({ error: msg })
 }
