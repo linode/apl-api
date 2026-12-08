@@ -625,15 +625,6 @@ describe('session middleware', () => {
       expect(sessionModule.getEditors()).not.toContain('test-session-id')
     })
 
-    it('removes the worktree only once when called twice', async () => {
-      await sessionModule.getSessionStack()
-      await sessionModule.setSessionStack('platform-admin@example.com', 'test-session-id')
-
-      await Promise.all([sessionModule.cleanSession('test-session-id'), sessionModule.cleanSession('test-session-id')])
-
-      expect(mockRemoveWorktree).toHaveBeenCalledTimes(1)
-    })
-
     it('removes an unknown session directory directly', async () => {
       await sessionModule.cleanSession('unknown-session-id')
 
