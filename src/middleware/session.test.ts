@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events'
 import type { NextFunction, Request, Response } from 'express'
 import http from 'http'
 import request from 'supertest'
@@ -129,7 +130,7 @@ const createRequest = (method: string): OpenApiRequestExt =>
     },
   }) as unknown as OpenApiRequestExt
 
-const createResponse = (): Response => ({}) as Response
+const createResponse = (): Response => new EventEmitter() as unknown as Response
 
 describe('session middleware', () => {
   let sessionModule: SessionModule
@@ -157,6 +158,7 @@ describe('session middleware', () => {
     method: string,
   ): Promise<{
     req: OpenApiRequestExt
+    res: Response
     next: jest.MockedFunction<NextFunction>
   }> => {
     /*
@@ -173,7 +175,7 @@ describe('session middleware', () => {
 
     await middleware(req as unknown as Request, res, next)
 
-    return { req, next }
+    return { req, res, next }
   }
 
   describe('read requests', () => {
@@ -518,6 +520,27 @@ describe('session middleware', () => {
       })
     })
 
+    it('cleans the session up once the response is sent', async () => {
+      const { res } = await runMiddleware('POST')
+      expect(sessionModule.getEditors()).toContain('test-session-id')
+
+      res.emit('finish')
+      await new Promise(setImmediate)
+
+      expect(mockRemoveWorktree).toHaveBeenCalledWith('/tmp/otomi/values/test-session-id')
+      expect(sessionModule.getEditors()).not.toContain('test-session-id')
+    })
+
+    it('keeps the session while the request runs after the client disconnected', async () => {
+      const { res } = await runMiddleware('POST')
+
+      res.emit('close')
+      await new Promise(setImmediate)
+
+      expect(mockRemoveWorktree).not.toHaveBeenCalled()
+      expect(sessionModule.getEditors()).toContain('test-session-id')
+    })
+
     it('treats method names case-insensitively', async () => {
       const { req, next } = await runMiddleware('PaTcH')
 
@@ -600,6 +623,15 @@ describe('session middleware', () => {
       expect(mockRemove).toHaveBeenCalledWith('/tmp/otomi/values/test-session-id')
 
       expect(sessionModule.getEditors()).not.toContain('test-session-id')
+    })
+
+    it('removes the worktree only once when called twice', async () => {
+      await sessionModule.getSessionStack()
+      await sessionModule.setSessionStack('platform-admin@example.com', 'test-session-id')
+
+      await Promise.all([sessionModule.cleanSession('test-session-id'), sessionModule.cleanSession('test-session-id')])
+
+      expect(mockRemoveWorktree).toHaveBeenCalledTimes(1)
     })
 
     it('removes an unknown session directory directly', async () => {

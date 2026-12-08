@@ -2567,9 +2567,6 @@ export default class OtomiStack {
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
       throw e
-    } finally {
-      // Clean up the session
-      await cleanSession(this.sessionId!)
     }
   }
 
@@ -2589,9 +2586,6 @@ export default class OtomiStack {
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
       throw e
-    } finally {
-      // Clean up the session
-      await cleanSession(this.sessionId!)
     }
   }
 
@@ -2613,9 +2607,6 @@ export default class OtomiStack {
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
       throw e
-    } finally {
-      // Clean up the session
-      await cleanSession(this.sessionId!)
     }
   }
 
