@@ -3047,4 +3047,41 @@ describe('requestSync', () => {
     expect(pull).not.toHaveBeenCalled()
     expect(loadValues).toHaveBeenCalled()
   })
+
+  describe('one sync at a time', () => {
+    let root: OtomiStack
+    let syncWithGit: jest.SpyInstance
+    beforeEach(() => {
+      root = new OtomiStack()
+      root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+      jest.spyOn(root.git, 'isRootClone').mockReturnValue(true)
+      syncWithGit = jest.spyOn(root as any, 'syncWithGit')
+    })
+
+    test('runs one more pass for all requests during a sync', async () => {
+      let finishFirst!: () => void
+      syncWithGit.mockImplementationOnce(() => new Promise<void>((resolve) => (finishFirst = resolve)))
+      syncWithGit.mockResolvedValue(undefined)
+      const first = root.requestSync()
+      await root.requestSync()
+      await root.requestSync()
+      expect(syncWithGit).toHaveBeenCalledTimes(1)
+      finishFirst()
+      await first
+      expect(syncWithGit).toHaveBeenCalledTimes(2)
+    })
+
+    test('runs again after a failed sync', async () => {
+      syncWithGit.mockRejectedValueOnce(new Error('fetch failed'))
+      syncWithGit.mockResolvedValue(undefined)
+      await expect(root.requestSync()).rejects.toThrow('fetch failed')
+      await root.requestSync()
+      expect(syncWithGit).toHaveBeenCalledTimes(2)
+    })
+
+    test('only runs on Root', async () => {
+      jest.spyOn(root.git, 'isRootClone').mockReturnValue(false)
+      await expect(root.requestSync()).rejects.toThrow('Only Root syncs')
+    })
+  })
 })

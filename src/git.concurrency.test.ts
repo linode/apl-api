@@ -98,6 +98,7 @@ describeStress('git under concurrent writes', () => {
     const logged: Failure[] = [] // swallowed, only debug-logged
     const expectedFiles: string[] = []
     let running = true
+    let externalGaveUp = 0
 
     const requestSync = (where: string) =>
       rootStack.requestSync().catch((e) => {
@@ -142,16 +143,19 @@ describeStress('git under concurrent writes', () => {
         require('fs').mkdirSync(join(path, 'env/external'), { recursive: true })
         require('fs').writeFileSync(join(path, `env/external/${n}.yaml`), `n: ${n}\n`)
         await ext.add('.').commit(`external ${n}`)
-        for (let i = 0; i < 20; i++) {
+        let pushed = false
+        for (let i = 0; i < 20 && !pushed; i++) {
           try {
             await ext.pull('origin', branch, { '--rebase': 'true' })
             await ext.push('origin', branch)
             expectedFiles.push(`env/external/${n}.yaml`)
-            break
+            pushed = true
           } catch {
             await new Promise((r) => setTimeout(r, 20))
           }
         }
+        // the writer itself can lose every race against the API pushes; that is not an API failure
+        if (!pushed) externalGaveUp++
         await new Promise((r) => setTimeout(r, 50))
       }
     }
@@ -165,6 +169,13 @@ describeStress('git under concurrent writes', () => {
 
     const remoteFiles = (await simpleGit(remotePath).raw(['ls-tree', '-r', '--name-only', branch])).split('\n')
     const lost = expectedFiles.filter((f) => !remoteFiles.includes(f))
+    // the same file is written every round, so only the last round's content proves no update was lost
+    const remote = simpleGit(remotePath)
+    const staleTeams: string[] = []
+    for (let i = 0; i < PARALLEL; i++) {
+      const content = await remote.show([`${branch}:env/teams/t${i}/netpols/np.yaml`])
+      if (!content.includes(`round: ${ROUNDS - 1}`)) staleTeams.push(`t${i}`)
+    }
 
     await rootStack.requestSync()
     const leftoverBranches = (await root.git.branchLocal()).all.filter((b) => b !== branch)
@@ -179,6 +190,8 @@ describeStress('git under concurrent writes', () => {
           userVisible: summary(userVisible),
           logged: summary(logged),
           lostCommits: lost,
+          staleTeams,
+          externalGaveUp,
           rootInSync: rootHead === remoteHead,
           leftoverBranches: leftoverBranches.length,
           reloads: loadFileStore.mock.calls.length,
@@ -191,6 +204,8 @@ describeStress('git under concurrent writes', () => {
     expect(userVisible).toEqual([])
     expect(logged).toEqual([])
     expect(lost).toEqual([])
+    expect(staleTeams).toEqual([])
+    expect(expectedFiles.some((f) => f.startsWith('env/external/'))).toBe(true)
     expect(rootHead).toBe(remoteHead)
     expect(rootStack.fileStore.commitSha).toBe(remoteHead)
     expect(leftoverBranches).toEqual([])

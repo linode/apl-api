@@ -30,7 +30,6 @@ export class Git {
   git: SimpleGit
   path: string
   remote: string
-  remoteBranch: string
   url: string | undefined
   urlAuth: string
   user: string
@@ -40,7 +39,6 @@ export class Git {
     this.email = email
     this.path = path
     this.remote = 'origin'
-    this.remoteBranch = join(this.remote, this.branch)
     this.urlAuth = urlAuth
     this.user = user
     this.url = url
@@ -63,6 +61,8 @@ export class Git {
       }
       // same for the root repo, which needs to accept pushes from children
       await this.git.addConfig('receive.denyCurrentBranch', 'updateInstead')
+      // without a fetch refspec, no fetch or push writes refs/remotes/origin/*, which all worktrees share
+      await this.git.raw(['config', '--unset-all', `remote.${this.remote}.fetch`]).catch(() => undefined)
     }
   }
 
@@ -190,15 +190,12 @@ export class Git {
   async pull(): Promise<void> {
     if (!this.isRootClone()) throw new Error('Only Root pulls; sessions rebase in pushWithRetry')
     debug('Syncing with remote')
-    const pushedBefore = Git.latestSha
     try {
       await this.git.fetch(this.remote, this.branch)
       await this.git.checkout(this.branch)
-      await this.git.reset(ResetMode.HARD, [this.remoteBranch])
+      await this.git.reset(ResetMode.HARD, ['FETCH_HEAD'])
       await this.git.clean(CleanOptions.FORCE, ['-d'])
       this.commitSha = await this.getCommitSha()
-      // new sessions start here, unless a session pushed during this sync
-      if (Git.latestSha === pushedBefore) Git.latestSha = this.commitSha
       this.corrupt = false
     } catch (e) {
       this.corrupt = true
@@ -295,7 +292,7 @@ export class Git {
     return this.git.revparse('HEAD')
   }
 
-  /** Newest commit pushed from this process. Every worktree has it locally through Root's shared objects. */
+  /** The commit new sessions start from. Every worktree has it locally through Root's shared objects. */
   static latestSha?: string
 
   /** Puts the session commit on top of the remote branch and pushes it. See docs/adr/0003-git-concurrency.md. */

@@ -3121,10 +3121,13 @@ export default class OtomiStack {
   }
 
   private async syncWithGit(): Promise<void> {
+    const pushedBefore = Git.latestSha
     const latest = await getLatestRemoteCommitSha(this.git)
     if (!latest) return
     if (latest !== this.git.commitSha) await this.pullLatest()
     if (this.git.commitSha !== this.fileStore.commitSha) await this.loadValues()
+    // only now, so new sessions never start from a commit the FileStore doesn't hold yet
+    if (Git.latestSha === pushedBefore) Git.latestSha = this.git.commitSha
   }
 
   private async pullLatest(): Promise<void> {

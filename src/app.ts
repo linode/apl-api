@@ -59,7 +59,7 @@ const checkAgainstGit = async () => {
     await otomiStack.refreshGitClient()
     await otomiStack.requestSync()
   } catch (e) {
-    debug(`Git check failed, retried on next check: ${getSanitizedErrorMessage(e)}`)
+    console.warn(`Git check failed, retried on next check: ${getSanitizedErrorMessage(e)}`)
   }
 }
 
