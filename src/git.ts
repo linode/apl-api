@@ -1,7 +1,7 @@
 import Debug from 'debug'
 import diff from 'deep-diff'
 import { rmSync } from 'fs'
-import { copy, ensureDir, pathExists, readFile, writeFile } from 'fs-extra'
+import { ensureDir, pathExists, readFile, writeFile } from 'fs-extra'
 import { unlink } from 'fs/promises'
 import { glob } from 'glob'
 import { merge } from 'lodash'
@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'path'
 import { CheckRepoActions, CleanOptions, CommitResult, ResetMode, simpleGit, SimpleGit } from 'simple-git'
 import { cleanEnv, GIT_LOCAL_PATH, GIT_PASSWORD, GIT_PUSH_RETRIES } from 'src/validators'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { GitPullError } from './error'
+import { GitConflictError, GitPullError } from './error'
 import { getAuthenticatedUrl, getProtocol, getUrl } from './git/connect'
 import { Core, GitConfig } from './otomi-models'
 import { getSanitizedErrorMessage, removeBlankAttributes, sanitizeGitPassword } from './utils'
@@ -30,7 +30,6 @@ export class Git {
   git: SimpleGit
   path: string
   remote: string
-  remoteBranch: string
   url: string | undefined
   urlAuth: string
   user: string
@@ -40,7 +39,6 @@ export class Git {
     this.email = email
     this.path = path
     this.remote = 'origin'
-    this.remoteBranch = join(this.remote, this.branch)
     this.urlAuth = urlAuth
     this.user = user
     this.url = url
@@ -63,6 +61,8 @@ export class Git {
       }
       // same for the root repo, which needs to accept pushes from children
       await this.git.addConfig('receive.denyCurrentBranch', 'updateInstead')
+      // without a fetch refspec, no fetch or push writes refs/remotes/origin/*, which all worktrees share
+      await this.git.raw(['config', '--unset-all', `remote.${this.remote}.fetch`]).catch(() => undefined)
     }
   }
 
@@ -154,39 +154,21 @@ export class Git {
     return this.path === env.GIT_LOCAL_PATH
   }
 
-  hasRemote(): boolean {
-    return !!this.url
-  }
-
-  async initFromTestFolder(): Promise<void> {
-    // we inflate GIT_LOCAL_PATH from the ./test folder
-    debug(`DEV mode: using local folder values`)
-    await copy(join(process.cwd(), 'test'), env.GIT_LOCAL_PATH, {
-      overwrite: false,
-    })
-    await this.init(false)
-    await this.git.checkoutLocalBranch(this.branch)
-    await this.git.add('.')
-    await this.addConfig()
-    await this.git.commit('initial commit', undefined, this.getOptions())
-  }
-
   async clone(): Promise<void> {
     debug(`Checking if local git repository exists at: ${this.path}`)
     const isRepo = await this.git.checkIsRepo(CheckRepoActions.IS_REPO_ROOT)
     if (!isRepo) {
       debug(`Initializing repo...`)
-      if (process.env.NODE_ENV === 'development' && !this.hasRemote() && this.isRootClone()) {
-        return await this.initFromTestFolder()
-      }
       debug(`Cloning from '${this.url}' to '${this.path}'`)
       await this.git.clone(this.urlAuth, this.path, ['--single-branch', '-b', this.branch])
       await this.addConfig()
-    } else if (this.url) {
+    } else {
       debug('Repo already exists. Checking out correct branch.')
       // Git fetch ensures that local git repository is synced with remote repository
       await this.git.fetch({})
       await this.git.checkout(this.branch)
+      // sessions share this config, and the identity may have changed since the clone
+      await this.addConfig()
     }
     this.commitSha = await this.getCommitSha()
   }
@@ -204,69 +186,31 @@ export class Git {
     return summary
   }
 
-  async pull(skipRequest = false, skipMsg = false): Promise<any> {
-    // test root can't pull as it has no remote
-    if (!this.url) return
-    debug('Pulling')
+  /** Makes Root's checkout match the remote branch. Root never commits, so a hard reset loses nothing. */
+  async pull(): Promise<void> {
+    if (!this.isRootClone()) throw new Error('Only Root pulls; sessions rebase in pushWithRetry')
+    debug('Syncing with remote')
     try {
-      const summary = await this.git.pull(this.remote, this.branch, { '--rebase': 'true', '--depth': '5' })
-      const summJson = JSON.stringify(summary)
-      debug(`Pull summary: ${summJson}`)
+      await this.git.fetch(this.remote, this.branch)
+      await this.git.checkout(this.branch)
+      await this.git.reset(ResetMode.HARD, ['FETCH_HEAD'])
+      await this.git.clean(CleanOptions.FORCE, ['-d'])
       this.commitSha = await this.getCommitSha()
-    } catch (e) {
-      const eMessage = getSanitizedErrorMessage(e)
-      debug('Could not pull from remote. Upstream commits? Marked db as corrupt.', eMessage)
-      this.corrupt = true
-      try {
-        // Remove local changes so that no conflict can happen
-        debug('Removing local changes.')
-        await this.git.reset(ResetMode.HARD)
-        if (this.isRootClone()) {
-          debug(`Go to ${this.branch} branch`)
-          await this.git.checkout(this.branch)
-          debug('Removing local changes.')
-          await this.git.reset(ResetMode.HARD)
-          debug('Cleaning local values and directories.')
-          await this.git.clean(CleanOptions.FORCE, ['-d'])
-          debug('Get the latest branch from:', this.remote)
-          await this.git.fetch(this.remote, this.branch)
-          debug('Reconciling divergent branches.')
-          await this.git.merge([`${this.remote}/${this.branch}`, '--strategy-option=theirs'])
-          debug('Trying to remove upstream commits: ', this.remote)
-          await this.git.push([this.remote, this.branch, '--force'])
-        } else {
-          // Worktree recovery: rebase session branch on top of remote; our changes win conflicts
-          debug('Get the latest branch from:', this.remote)
-          await this.git.fetch(this.remote, this.branch)
-          debug('Rebasing session branch on top of remote.')
-          await this.git.raw(['rebase', `${this.remote}/${this.branch}`, '--strategy-option=ours'])
-        }
-      } catch (error) {
-        const errorMessage = getSanitizedErrorMessage(error)
-        debug('Failed to remove upstream commits: ', errorMessage)
-        throw new GitPullError('Failed to remove upstream commits!')
-      }
-      debug('Removed upstream commits!')
       this.corrupt = false
+    } catch (e) {
+      this.corrupt = true
+      e.message = getSanitizedErrorMessage(e)
+      throw e
     }
   }
 
-  async push(): Promise<any> {
-    if (!this.url && this.isRootClone()) return
+  /**
+   * Pushes the session commit (HEAD) onto the remote branch. We push to the URL instead of `origin`,
+   * because pushing to `origin` also writes refs/remotes/origin/<branch>, a file all worktrees share.
+   */
+  async push(): Promise<void> {
     debug('Pushing')
-
-    // For worktrees, push current branch (session branch) to main branch
-    // For main repo, push normally
-    if (!this.isRootClone()) {
-      const currentBranch = await this.git.revparse(['--abbrev-ref', 'HEAD'])
-      const summary = await this.git.push([this.remote, `${currentBranch}:${this.branch}`])
-      debug('Pushed session branch to main. Summary: ', summary)
-    } else {
-      // Original push logic for main repo
-      const summary = await this.git.push(this.remote, this.branch)
-      debug('Pushed. Summary: ', summary)
-    }
-    return
+    await this.git.push(this.urlAuth, `HEAD:refs/heads/${this.branch}`)
   }
 
   async testRemoteConnection(gitConfig: GitConfig): Promise<boolean> {
@@ -307,8 +251,8 @@ export class Git {
     const sessionId = basename(worktreePath)
     const sessionBranch = sessionId
 
-    // Create worktree with session branch
-    await this.git.raw(['worktree', 'add', '-b', sessionBranch, worktreePath, branch])
+    const startPoint = Git.latestSha ?? branch
+    await this.git.raw(['worktree', 'add', '-b', sessionBranch, worktreePath, startPoint])
     debug(`Worktree created successfully at: ${worktreePath} on branch: ${sessionBranch}`)
   }
 
@@ -332,45 +276,74 @@ export class Git {
         }
       }
     }
+    await this.deleteSessionBranch(basename(worktreePath))
+  }
+
+  /** The session branch is named after the worktree folder and can only be deleted once the worktree is gone. */
+  private async deleteSessionBranch(sessionBranch: string): Promise<void> {
+    try {
+      await this.git.raw(['branch', '-D', sessionBranch])
+    } catch (e) {
+      debug(`Could not delete session branch ${sessionBranch}: ${getSanitizedErrorMessage(e)}`)
+    }
   }
 
   async getCommitSha(): Promise<string> {
     return this.git.revparse('HEAD')
   }
 
+  /** The commit new sessions start from. Every worktree has it locally through Root's shared objects. */
+  static latestSha?: string
+
+  /** Puts the session commit on top of the remote branch and pushes it. See docs/adr/0003-git-concurrency.md. */
   async pushWithRetry(): Promise<void> {
-    try {
-      const retries = env.GIT_PUSH_RETRIES
-      for (let attempt = 1; attempt <= retries; attempt++) {
-        try {
-          // Do advanced pull every third attempt
-          if (attempt % 3 === 0) {
-            await this.pull(true, true)
-          } else {
-            await this.git.pull(this.remote, this.branch, { '--rebase': 'true', '--depth': '5' })
-          }
-          await this.push()
-          break
-        } catch (error) {
-          if (attempt === retries) throw error
-          debug(`Attempt ${attempt} of ${retries} failed. Retrying...`)
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
+    if (this.isRootClone()) throw new Error('Root never pushes; only sessions do')
+    let lastSeen: string | undefined
+    let fetches = 0
+    while (fetches < env.GIT_PUSH_RETRIES) {
+      const latest = Git.latestSha
+      const pushedHereSinceLastTry = latest !== undefined && latest !== lastSeen
+      lastSeen = latest
+      if (!pushedHereSinceLastTry) fetches++
+      try {
+        const base = pushedHereSinceLastTry ? latest : await this.fetchRemoteBranch()
+        await this.rebaseOnto(base)
+        const sha = (await this.getCommitSha()).trim()
+        await this.push()
+        Git.latestSha = sha
+        return
+      } catch (e) {
+        if (e instanceof GitConflictError) throw e
+        const commands = sanitizeGitPassword(JSON.stringify(e.task?.commands))
+        debug(`Push attempt failed (fetch ${fetches}): ${getSanitizedErrorMessage(e)} for command ${commands}`)
+        await new Promise((resolve) => setTimeout(resolve, 50))
       }
+    }
+    throw new GitPullError()
+  }
+
+  /** Rebasing onto a local commit only fails on a conflict, and retrying gives the same conflict. */
+  private async rebaseOnto(base: string): Promise<void> {
+    try {
+      await this.git.rebase([base])
     } catch (e) {
-      const sanitizedMessage = getSanitizedErrorMessage(e)
-      const sanitizedCommands = sanitizeGitPassword(JSON.stringify(e.task?.commands))
-      debug(`${sanitizedMessage} for command ${sanitizedCommands}`)
-      debug('Git save error')
-      throw new GitPullError()
+      await this.git.rebase(['--abort']).catch(() => undefined)
+      throw new GitConflictError(getSanitizedErrorMessage(e))
     }
   }
 
-  async save(editor: string): Promise<void> {
-    // we are in a unique developer branch, so we can pull, push, and merge
-    // with the remote root, which might have been modified by another developer
-    await this.commit(editor)
+  /** Fetches into this worktree's own FETCH_HEAD only, so no ref shared between worktrees is written. */
+  private async fetchRemoteBranch(): Promise<string> {
+    await this.git.raw(['fetch', '--refmap=', this.urlAuth, `refs/heads/${this.branch}`])
+    return (await this.git.revparse('FETCH_HEAD')).trim()
+  }
+
+  /** Returns false when there was nothing to commit. */
+  async save(editor: string): Promise<boolean> {
+    const { commit } = await this.commit(editor)
+    if (!commit) return false
     await this.pushWithRetry()
+    return true
   }
 }
 
@@ -383,11 +356,7 @@ export async function getWorktreeRepo(
 
   await mainRepo.createWorktree(worktreePath, branch)
 
-  const worktreeRepo = new Git(worktreePath, mainRepo.url, mainRepo.user, mainRepo.email, mainRepo.urlAuth, branch)
-
-  await worktreeRepo.addConfig()
-
-  return worktreeRepo
+  return new Git(worktreePath, mainRepo.url, mainRepo.user, mainRepo.email, mainRepo.urlAuth, branch)
 }
 
 export default async function getRepo(

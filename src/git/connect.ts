@@ -26,16 +26,11 @@ export function getAuthenticatedUrl(gitConfig: { repoUrl: string; username?: str
 }
 
 export default async function getLatestRemoteCommitSha(git: Git): Promise<string | undefined> {
-  try {
-    const result = await git.git.listRemote(['--refs', git.remote, `refs/heads/${git.branch}`])
-    const [sha] = result.trim().split(/\s/)
-    if (!sha) {
-      debug('No remote commit found for branch %s', git.branch)
-      return undefined
-    }
-    return sha
-  } catch (error: any) {
-    debug('Git remote error: ', error.message)
+  const result = await git.git.listRemote(['--refs', git.remote, `refs/heads/${git.branch}`])
+  const [sha] = result.trim().split(/\s/)
+  if (!sha) {
+    debug('No remote commit found for branch %s', git.branch)
     return undefined
   }
+  return sha
 }
