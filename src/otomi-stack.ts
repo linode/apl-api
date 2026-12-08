@@ -1,5 +1,6 @@
 import { ApiException, CoreV1Api, KubeConfig, V1Secret } from '@kubernetes/client-node'
 import Debug from 'debug'
+import { CleanOptions } from 'simple-git'
 
 import { getRegions, ObjectStorageKeyRegions, Region, ResourcePage } from '@linode/api-v4'
 import { existsSync, rmSync } from 'fs'
@@ -20,6 +21,7 @@ import {
   AlreadyExists,
   BadRequestError,
   ForbiddenError,
+  GitConflictError,
   HttpError,
   NotExistError,
   OtomiError,
@@ -139,7 +141,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { getAIModels } from './ai/aiModelHandler'
 import { DatabaseCR } from './ai/DatabaseCR'
 import { getResourceFilePath } from './fileStore/file-map'
-import { getAuthenticatedUrl } from './git/connect'
+import getLatestRemoteCommitSha, { getAuthenticatedUrl } from './git/connect'
 import {
   checkPodExists,
   getCloudttyActiveTime,
@@ -294,6 +296,8 @@ export default class OtomiStack {
   git: Git
   fileStore: FileStore
   private cloudTty: CloudTty
+  private syncing = false
+  private syncAgain = false
 
   constructor(editor?: string, sessionId?: string) {
     this.editor = editor
@@ -323,7 +327,7 @@ export default class OtomiStack {
   }
 
   getRepoPath() {
-    if (env.isTest || this.sessionId === undefined) return env.GIT_LOCAL_PATH
+    if (env.isTest || this.sessionId === 'main') return env.GIT_LOCAL_PATH
     return `${rootPath}/${this.sessionId}`
   }
 
@@ -346,6 +350,7 @@ export default class OtomiStack {
     }
     // Load all files into the in-memory store
     this.fileStore = await FileStore.load(this.getRepoPath())
+    this.fileStore.commitSha = this.git.commitSha
   }
 
   async updateGitConfig(): Promise<void> {
@@ -372,6 +377,8 @@ export default class OtomiStack {
     if (!isEqual(updatedConfig, currentConfig)) {
       await lockApi()
       await cleanAllSessions()
+      // the new repo or branch may not contain our last push
+      Git.latestSha = undefined
       this.isLoaded = false
       await this.initGit()
     }
@@ -436,14 +443,6 @@ export default class OtomiStack {
     } catch (error) {
       const errorMessage = getSanitizedErrorMessage(error)
       throw new Error(`Main repository does not have branch '${branch}'. Cannot create worktree. ${errorMessage}`)
-    }
-
-    // Pull latest changes so the worktree starts from up-to-date state
-    try {
-      debug(`Pulled latest changes before creating worktree for session ${this.sessionId}`)
-      await mainRepo.pull(true, true)
-    } catch (e) {
-      debug(`Warning: could not pull latest before creating worktree: ${getSanitizedErrorMessage(e)}`)
     }
 
     const worktreePath = this.getRepoPath()
@@ -1225,7 +1224,7 @@ export default class OtomiStack {
     return filePath
   }
 
-  async deleteTeamWorkload(kind: AplKind, teamId: string, name: string): Promise<string> {
+  async deleteTeamWorkload(kind: AplKind, teamId: string, name: string): Promise<string[]> {
     debug(`Removing AplWorkload ${name} for team ${teamId}`)
 
     // Delete workload file
@@ -1239,7 +1238,7 @@ export default class OtomiStack {
     // Delete managed values file
     const managedFilePath = getTeamWorkloadValuesManagedFilePath(teamId, name)
     await this.git.removeFile(managedFilePath)
-    return workloadFilePath
+    return [workloadFilePath, valuesFilePath, managedFilePath]
   }
 
   getTeamAplNetpols(teamId: string): AplNetpolResponse[] {
@@ -2475,8 +2474,8 @@ export default class OtomiStack {
   }
 
   async deleteAplWorkload(teamId: string, name: string): Promise<void> {
-    const filePath = await this.deleteTeamWorkload('AplTeamWorkload', teamId, name)
-    await this.doDeleteDeployment([filePath])
+    const filePaths = await this.deleteTeamWorkload('AplTeamWorkload', teamId, name)
+    await this.doDeleteDeployment(filePaths)
   }
 
   async editWorkloadValues(teamId: string, name: string, data: WorkloadValues): Promise<WorkloadValues> {
@@ -2551,26 +2550,38 @@ export default class OtomiStack {
     await this.doDeleteDeployment([filePath])
   }
 
+  /** A conflict means git holds changes the FileStore doesn't have yet, so Root syncs before the user retries. */
+  private async saveToGit(rootStack: OtomiStack): Promise<boolean> {
+    try {
+      return await this.git.save(this.editor!)
+    } catch (e) {
+      if (e instanceof GitConflictError) {
+        await rootStack
+          .requestSync()
+          .catch((err) => debug(`Sync after conflict failed: ${getSanitizedErrorMessage(err)}`))
+      }
+      throw e
+    }
+  }
+
   async doDeployments(aplRecords: AplRecord[]): Promise<void> {
     const rootStack = await getSessionStack()
 
     try {
       // Commit and push Git changes
-      await this.git.save(this.editor!)
-      // Pull the latest changes to ensure we have the most recent state
-      await rootStack.git.git.pull()
+      const committed = await this.saveToGit(rootStack)
+      // nothing was committed, so these records can be older than what Root holds
+      if (!committed) return
 
       for (const aplRecord of aplRecords) {
         rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
       }
 
+      rootStack.reloadAfterPublish()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
       throw e
-    } finally {
-      // Clean up the session
-      await cleanSession(this.sessionId!)
     }
   }
 
@@ -2579,19 +2590,17 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      await this.git.save(this.editor!)
-      // Pull the latest changes to ensure we have the most recent state
-      await rootStack.git.git.pull()
+      const committed = await this.saveToGit(rootStack)
+      // nothing was committed, so these records can be older than what Root holds
+      if (!committed) return
 
       rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
 
+      rootStack.reloadAfterPublish()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
       throw e
-    } finally {
-      // Clean up the session
-      await cleanSession(this.sessionId!)
     }
   }
 
@@ -2600,21 +2609,19 @@ export default class OtomiStack {
 
     try {
       // Commit and push Git changes
-      await this.git.save(this.editor!)
-      // Pull the latest changes to ensure we have the most recent state
-      await rootStack.git.git.pull()
+      const committed = await this.saveToGit(rootStack)
+      // nothing was committed, so these records can be older than what Root holds
+      if (!committed) return
 
       for (const filePath of filePaths) {
         rootStack.fileStore.delete(filePath)
       }
 
+      rootStack.reloadAfterPublish()
       debug(`Updated root stack values with ${this.sessionId} changes`)
     } catch (e) {
       e.message = getSanitizedErrorMessage(e)
       throw e
-    } finally {
-      // Clean up the session
-      await cleanSession(this.sessionId!)
     }
   }
 
@@ -3085,6 +3092,48 @@ export default class OtomiStack {
     debug('Loading values')
     await this.initRepo()
     this.isLoaded = true
+  }
+
+  /** Brings Root's checkout and FileStore up to date. Runs one sync at a time; a request during a sync runs it again. */
+  async requestSync(): Promise<void> {
+    if (!this.git.isRootClone()) throw new Error('Only Root syncs with the remote')
+    if (this.syncing) {
+      this.syncAgain = true
+      return
+    }
+    this.syncing = true
+    try {
+      do {
+        this.syncAgain = false
+        await this.syncWithGit()
+      } while (this.syncAgain)
+    } finally {
+      this.syncing = false
+    }
+  }
+
+  /** The in-memory update can differ from git, for example after a merge, so the next sync reloads. */
+  reloadAfterPublish(): void {
+    this.fileStore.commitSha = undefined
+    // the running sync can swap in a FileStore without this write
+    if (this.syncing) this.syncAgain = true
+  }
+
+  private async syncWithGit(): Promise<void> {
+    const pushedBefore = Git.latestSha
+    const latest = await getLatestRemoteCommitSha(this.git)
+    if (!latest) return
+    if (latest !== this.git.commitSha) await this.pullLatest()
+    if (this.git.commitSha !== this.fileStore.commitSha) await this.loadValues()
+    // only now, so new sessions never start from a commit the FileStore doesn't hold yet
+    if (Git.latestSha === pushedBefore) Git.latestSha = this.git.commitSha
+  }
+
+  private async pullLatest(): Promise<void> {
+    debug('Local values differentiate from Git repository, retrieving latest values')
+    // Remove all .dec files
+    await this.git.git.clean([CleanOptions.FORCE, CleanOptions.IGNORED_ONLY, CleanOptions.RECURSIVE])
+    await this.git.pull()
   }
 
   private async unlockApi() {
