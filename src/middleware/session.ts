@@ -190,6 +190,12 @@ export function sessionMiddleware(server: http.Server): RequestHandler {
       const sessionId = uuidv4() as string
       // eslint-disable-next-line no-param-reassign
       req.otomi = await setSessionStack(email, sessionId)
+      // not on 'close': that also fires when the client disconnects while the request still runs
+      res.on('finish', () => {
+        cleanSession(sessionId).catch((e) =>
+          debug(`Cleaning session ${sessionId} failed: ${getSanitizedErrorMessage(e)}`),
+        )
+      })
       return next()
     }
     return next()

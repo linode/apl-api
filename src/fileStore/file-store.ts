@@ -46,6 +46,8 @@ function isRawContent(filePath: string): boolean {
 
 export class FileStore {
   private store: Map<string, AplObject> = new Map()
+  /** The commit this content belongs to. Root's checkout can be ahead of it. */
+  commitSha?: string
 
   // Static factory method to load FileStore from disk
   static async load(envDir: string): Promise<FileStore> {

@@ -1,4 +1,5 @@
 import { simpleGit } from 'simple-git'
+import { GitConflictError, GitPullError } from './error'
 import { Git } from './git'
 
 jest.mock('simple-git')
@@ -7,12 +8,16 @@ const mockRaw = jest.fn()
 const mockPush = jest.fn()
 const mockRemote = jest.fn()
 const mockFetch = jest.fn()
+const mockRebase = jest.fn()
+const mockRevparse = jest.fn()
 const mockGitInstance = {
   env: jest.fn().mockReturnThis(),
   raw: mockRaw,
   push: mockPush,
   remote: mockRemote,
   fetch: mockFetch,
+  rebase: mockRebase,
+  revparse: mockRevparse,
 }
 ;(simpleGit as jest.Mock).mockReturnValue(mockGitInstance)
 
@@ -190,5 +195,46 @@ describe('Git.pushToNewRemote', () => {
     }
     await expect(repo.pushToNewRemote(gitConfig)).rejects.toThrow('push failed')
     expect(mockRemote).toHaveBeenCalledWith(['remove', 'migration-remote'])
+  })
+})
+
+describe('Git.pushWithRetry', () => {
+  const fetches = () => mockRaw.mock.calls.filter(([args]) => args[0] === 'fetch').length
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    Git.latestSha = undefined
+    mockRaw.mockResolvedValue('')
+    mockRebase.mockResolvedValue('')
+    mockPush.mockResolvedValue({})
+    mockRevparse.mockImplementation(async (ref: string) => (ref === 'FETCH_HEAD' ? 'remote' : 'pushed'))
+  })
+
+  it('rebases onto a commit pushed from this process without fetching', async () => {
+    Git.latestSha = 'local'
+    await makeRepo().pushWithRetry()
+    expect(mockRebase).toHaveBeenCalledWith(['local'])
+    expect(fetches()).toBe(0)
+    expect(Git.latestSha).toBe('pushed')
+  })
+
+  it('fetches the remote branch when nothing was pushed from this process', async () => {
+    await makeRepo().pushWithRetry()
+    expect(mockRebase).toHaveBeenCalledWith(['remote'])
+    expect(fetches()).toBe(1)
+  })
+
+  it('fails a conflict right away, because retrying gives the same conflict', async () => {
+    mockRebase.mockRejectedValueOnce(new Error('CONFLICT'))
+    await expect(makeRepo().pushWithRetry()).rejects.toBeInstanceOf(GitConflictError)
+    expect(mockRebase).toHaveBeenCalledWith(['--abort'])
+    expect(fetches()).toBe(1)
+    expect(mockPush).not.toHaveBeenCalled()
+  })
+
+  it('gives up after GIT_PUSH_RETRIES fetches', async () => {
+    mockPush.mockRejectedValue(new Error('rejected'))
+    await expect(makeRepo().pushWithRetry()).rejects.toBeInstanceOf(GitPullError)
+    expect(fetches()).toBe(20) // GIT_PUSH_RETRIES default
   })
 })
