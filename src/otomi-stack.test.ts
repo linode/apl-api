@@ -10,7 +10,7 @@ import {
 } from 'src/otomi-models'
 import OtomiStack from 'src/otomi-stack'
 import { getAppList, loadSpec } from './app'
-import { BadRequestError, NotExistError, ValidationError } from './error'
+import { BadRequestError, GitConflictError, NotExistError, ValidationError } from './error'
 import { FileStore as AppFileStore } from './fileStore/file-store'
 import { pathExists, unlink } from 'fs-extra'
 import { Git } from './git'
@@ -3004,5 +3004,115 @@ describe('getTestRepoConnect', () => {
 
     expect(pathExists).toHaveBeenCalledWith(keyPath)
     expect(unlink).toHaveBeenCalledWith(keyPath)
+  })
+})
+
+describe('reloadAfterPublish', () => {
+  let root: OtomiStack
+  beforeEach(() => {
+    root = new OtomiStack()
+    const { FileStore } = require('./fileStore/file-store')
+    root.fileStore = new FileStore()
+    root.fileStore.commitSha = 'loaded'
+  })
+
+  test('makes the next sync reload, because the in-memory update can differ from git', () => {
+    root.reloadAfterPublish()
+    expect(root.fileStore.commitSha).toBeUndefined()
+    expect((root as any).syncAgain).toBe(false)
+  })
+
+  test('makes a running sync run once more, because loadValues() can drop the published write', () => {
+    ;(root as any).syncing = true
+    root.reloadAfterPublish()
+    expect((root as any).syncAgain).toBe(true)
+  })
+})
+
+describe('requestSync', () => {
+  test('reloads the FileStore when an earlier load failed after the checkout was already updated', async () => {
+    const root = new OtomiStack()
+    root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+    root.git.commitSha = 'remote'
+    jest.spyOn(root.git, 'isRootClone').mockReturnValue(true)
+    const { FileStore } = require('./fileStore/file-store')
+    root.fileStore = new FileStore()
+    root.fileStore.commitSha = 'old'
+    jest.spyOn(require('src/git/connect'), 'default').mockResolvedValue('remote')
+    const pull = jest.spyOn(root.git, 'pull')
+    const loadValues = jest.spyOn(root, 'loadValues').mockResolvedValue(undefined)
+
+    await root.requestSync()
+
+    expect(pull).not.toHaveBeenCalled()
+    expect(loadValues).toHaveBeenCalled()
+  })
+
+  describe('one sync at a time', () => {
+    let root: OtomiStack
+    let syncWithGit: jest.SpyInstance
+    beforeEach(() => {
+      root = new OtomiStack()
+      root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+      jest.spyOn(root.git, 'isRootClone').mockReturnValue(true)
+      syncWithGit = jest.spyOn(root as any, 'syncWithGit')
+    })
+
+    test('runs one more pass for all requests during a sync', async () => {
+      let finishFirst!: () => void
+      syncWithGit.mockImplementationOnce(() => new Promise<void>((resolve) => (finishFirst = resolve)))
+      syncWithGit.mockResolvedValue(undefined)
+      const first = root.requestSync()
+      await root.requestSync()
+      await root.requestSync()
+      expect(syncWithGit).toHaveBeenCalledTimes(1)
+      finishFirst()
+      await first
+      expect(syncWithGit).toHaveBeenCalledTimes(2)
+    })
+
+    test('runs again after a failed sync', async () => {
+      syncWithGit.mockRejectedValueOnce(new Error('fetch failed'))
+      syncWithGit.mockResolvedValue(undefined)
+      await expect(root.requestSync()).rejects.toThrow('fetch failed')
+      await root.requestSync()
+      expect(syncWithGit).toHaveBeenCalledTimes(2)
+    })
+
+    test('only runs on Root', async () => {
+      jest.spyOn(root.git, 'isRootClone').mockReturnValue(false)
+      await expect(root.requestSync()).rejects.toThrow('Only Root syncs')
+    })
+  })
+})
+
+describe('publishing after a conflict', () => {
+  const record = { filePath: 'env/teams/demo/settings.yaml', content: {} } as any
+  let session: OtomiStack
+  let requestSync: jest.Mock
+
+  beforeEach(() => {
+    session = new OtomiStack('editor@example.com', 'session-id')
+    session.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+    requestSync = jest.fn().mockResolvedValue(undefined)
+    jest.mocked(require('src/middleware').getSessionStack).mockResolvedValue({ requestSync } as any)
+  })
+
+  test('syncs Root and still reports the conflict', async () => {
+    jest.spyOn(session.git, 'save').mockRejectedValue(new GitConflictError('CONFLICT'))
+    await expect(session.doDeployment(record)).rejects.toBeInstanceOf(GitConflictError)
+    expect(requestSync).toHaveBeenCalled()
+  })
+
+  test('reports the conflict when the sync fails too', async () => {
+    jest.spyOn(session.git, 'save').mockRejectedValue(new GitConflictError('CONFLICT'))
+    requestSync.mockRejectedValue(new Error('fetch failed'))
+    await expect(session.doDeployment(record)).rejects.toBeInstanceOf(GitConflictError)
+  })
+
+  test('does not sync on other errors', async () => {
+    jest.spyOn(session.git, 'save').mockRejectedValue(new Error('disk full'))
+    await expect(session.doDeployment(record)).rejects.toThrow('disk full')
+    expect(requestSync).not.toHaveBeenCalled()
   })
 })
