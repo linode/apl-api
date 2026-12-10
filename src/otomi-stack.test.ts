@@ -54,6 +54,7 @@ const mockListUserSecretsFromK8s = jest.fn().mockResolvedValue([])
 const mockGetUserSecretFromK8s = jest.fn().mockResolvedValue(undefined)
 const mockReadUserSecretsFromK8s = jest.fn().mockResolvedValue([])
 const mockGiteaClient = {
+  isHealthy: jest.fn(),
   listUsers: jest.fn(),
   listUserRepos: jest.fn(),
   deleteUser: jest.fn(),
@@ -64,6 +65,7 @@ jest.mock('./utils/giteaUtils', () => ({
   createGiteaAdminClient: (...args: any[]) => mockCreateGiteaAdminClient(...(args as [])),
 }))
 const mockHarborClient = {
+  isHealthy: jest.fn(),
   listUsers: jest.fn(),
   deleteUser: jest.fn(),
 }
@@ -1268,6 +1270,7 @@ describe('Users tests', () => {
           username === 'alice' ? ['alice/notes'] : [],
         )
         mockGiteaClient.deleteUser.mockResolvedValue(undefined)
+        mockGiteaClient.isHealthy.mockResolvedValue(true)
       })
 
       afterEach(() => {
@@ -1276,6 +1279,7 @@ describe('Users tests', () => {
         mockGiteaClient.listUsers.mockReset()
         mockGiteaClient.listUserRepos.mockReset()
         mockGiteaClient.deleteUser.mockReset()
+        mockGiteaClient.isHealthy.mockReset()
         mockCreateGiteaAdminClient.mockClear()
       })
 
@@ -1376,6 +1380,15 @@ describe('Users tests', () => {
         expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
       })
 
+      it('returns 503 and does nothing when Gitea is not healthy', async () => {
+        mockGiteaClient.isHealthy.mockResolvedValue(false)
+        const otomi = await getGiteaTestStack()
+
+        await expect(otomi.deleteGiteaUsers()).rejects.toMatchObject({ code: 503 })
+        expect(mockGiteaClient.listUsers).not.toHaveBeenCalled()
+        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
+      })
+
       it.each([
         ['Keycloak is the authentication layer', 'keycloak', {}],
         ['Keycloak is disabled', 'dex', { keycloak: { enabled: false } }],
@@ -1407,6 +1420,7 @@ describe('Users tests', () => {
           { userId: 4, username: 'bob', email: 'bob@example.com' },
         ])
         mockHarborClient.deleteUser.mockResolvedValue(undefined)
+        mockHarborClient.isHealthy.mockResolvedValue(true)
       })
 
       afterEach(() => {
@@ -1414,6 +1428,7 @@ describe('Users tests', () => {
         jest.restoreAllMocks()
         mockHarborClient.listUsers.mockReset()
         mockHarborClient.deleteUser.mockReset()
+        mockHarborClient.isHealthy.mockReset()
         mockCreateHarborAdminClient.mockClear()
       })
 
@@ -1483,17 +1498,34 @@ describe('Users tests', () => {
         await expect(otomi.deleteHarborUsers()).rejects.toThrow('harbor unreachable')
       })
 
-      it.each([
-        ['Harbor is disabled', 'dex', { harbor: { enabled: false } }],
-        ['Keycloak is the authentication layer', 'keycloak', {}],
-        ['Keycloak is disabled', 'dex', { keycloak: { enabled: false } }],
-      ] as const)('returns 400 and does nothing when %s', async (_case, authProvider, values) => {
-        Object.assign(appValues, values)
-        const otomi = await getHarborTestStack(authProvider)
+      it('returns 400 and does nothing when Harbor is disabled', async () => {
+        appValues.harbor = { enabled: false }
+        const otomi = await getHarborTestStack()
 
         await expect(otomi.deleteHarborUsers()).rejects.toMatchObject({ code: 400 })
         expect(mockCreateHarborAdminClient).not.toHaveBeenCalled()
         expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
+      })
+
+      it('returns 503 and does nothing when Harbor is not healthy', async () => {
+        mockHarborClient.isHealthy.mockResolvedValue(false)
+        const otomi = await getHarborTestStack()
+
+        await expect(otomi.deleteHarborUsers()).rejects.toMatchObject({ code: 503 })
+        expect(mockHarborClient.listUsers).not.toHaveBeenCalled()
+        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['Keycloak is the authentication layer', 'keycloak', {}],
+        ['Keycloak is disabled', 'dex', { keycloak: { enabled: false } }],
+      ] as const)('deletes users when Harbor is enabled, also when %s', async (_case, authProvider, values) => {
+        Object.assign(appValues, values)
+        const otomi = await getHarborTestStack(authProvider)
+
+        const { results } = await otomi.deleteHarborUsers()
+
+        expect(results.map((result) => result.status)).toEqual(['deleted', 'deleted'])
       })
     })
 
