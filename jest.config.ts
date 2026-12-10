@@ -13,7 +13,7 @@ const config: Config.InitialOptions = {
     '^.+\\.jsx?$': 'babel-jest',
   },
   transformIgnorePatterns: [
-    '/node_modules/(?!(@kubernetes/client-node|@apidevtools/json-schema-ref-parser|openid-client|oauth4webapi|jose)/)',
+    '/node_modules/(?!(@kubernetes/client-node|@apidevtools/json-schema-ref-parser|openid-client|oauth4webapi|jose|socks-proxy-agent|agent-base)/)',
   ],
   silent: false,
   verbose: true,
