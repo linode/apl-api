@@ -907,31 +907,36 @@ describe('API V2 authz tests', () => {
           .expect(400)
       })
 
+      // Browsers and HTTP clients resolve dot segments before sending (WHATWG URL),
+      // so the server sees the normalized path and authz decides on the real team.
+      // supertest >= 7.3.2 sends dot segments verbatim, so resolve them explicitly.
+      const clientNormalized = (path: string) => new URL(path, 'http://localhost').pathname
+
       test('rejects plain traversal in DELETE', async () => {
         await agent
-          .delete('/v2/teams/team1/sealedsecrets/../../team2/sealedsecrets/victim-secret')
+          .delete(clientNormalized('/v2/teams/team1/sealedsecrets/../../team2/sealedsecrets/victim-secret'))
           .set('Authorization', `Bearer ${teamMemberToken}`)
           .expect(403)
       })
 
       test('rejects plain traversal in GET', async () => {
         await agent
-          .get('/v2/teams/team1/sealedsecrets/../../team2/sealedsecrets/victim-secret')
+          .get(clientNormalized('/v2/teams/team1/sealedsecrets/../../team2/sealedsecrets/victim-secret'))
           .set('Authorization', `Bearer ${teamMemberToken}`)
           .expect(403)
       })
 
       test('rejects plain traversal in PUT', async () => {
         await agent
-          .put('/v2/teams/team1/sealedsecrets/../../team2/sealedsecrets/victim-secret')
+          .put(clientNormalized('/v2/teams/team1/sealedsecrets/../../team2/sealedsecrets/victim-secret'))
           .send(secretData)
           .set('Authorization', `Bearer ${teamMemberToken}`)
           .expect(403)
       })
 
-      test('cross-team dot-dot traversal allowed due to Express path normalization', async () => {
+      test('cross-team dot-dot traversal allowed due to client path normalization', async () => {
         await agent
-          .get('/v2/teams/team2/sealedsecrets/../../team1/sealedsecrets/my-secret')
+          .get(clientNormalized('/v2/teams/team2/sealedsecrets/../../team1/sealedsecrets/my-secret'))
           .set('Authorization', `Bearer ${teamMemberToken}`)
           .expect(200)
       })
