@@ -1434,6 +1434,7 @@ export default class OtomiStack {
     this.assertGiteaUserDeletionAllowed()
     const adminUsername = this.giteaAdminUsername()
     const gitea = await this.giteaAdminClient(adminUsername)
+    if (!(await gitea.isHealthy())) throw new HttpError(503, 'Gitea is not running or not healthy.')
     const users = (await gitea.listUsers()).filter((user) => !isProtectedGiteaUser(user.username, adminUsername))
     const results: GiteaUserDeletionResult[] = []
     for (const user of users) {
@@ -1489,6 +1490,7 @@ export default class OtomiStack {
   async deleteHarborUsers(dryRun = false): Promise<HarborUserDeletion> {
     this.assertHarborUserDeletionAllowed()
     const harbor = await this.harborAdminClient()
+    if (!(await harbor.isHealthy())) throw new HttpError(503, 'Harbor is not running or not healthy.')
     const users = (await harbor.listUsers()).filter((user) => !isProtectedHarborUser(user))
     const results: HarborUserDeletionResult[] = []
     for (const user of users) {
@@ -1498,11 +1500,7 @@ export default class OtomiStack {
   }
 
   private assertHarborUserDeletionAllowed(): void {
-    if (env.AUTH_PROVIDER !== 'dex' || !this.isKeycloakEnabled() || !this.isHarborEnabled()) {
-      throw new BadRequestError(
-        'Deleting Harbor users requires Dex as authentication layer, Keycloak enabled and Harbor enabled.',
-      )
-    }
+    if (!this.isHarborEnabled()) throw new BadRequestError('Deleting Harbor users requires Harbor to be enabled.')
   }
 
   private isHarborEnabled(): boolean {
