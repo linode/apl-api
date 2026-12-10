@@ -2178,31 +2178,12 @@ describe('PodService', () => {
       expect(labels).toEqual(baseLabels)
     })
 
-    it('should fallback to RabbitMQ selector when primary returns none', async () => {
-      clientMock.listNamespacedPod
-        .mockResolvedValueOnce({ items: [] })
-        .mockResolvedValueOnce({ items: [{ metadata: { labels: { rabbit: 'yes' } } }] })
-
-      const labels = await otomiStack.getK8sPodLabelsForWorkload('test', 'default')
-
-      expect(clientMock.listNamespacedPod).toHaveBeenCalledTimes(2)
-      expect(clientMock.listNamespacedPod).toHaveBeenCalledWith({
-        namespace: 'default',
-        labelSelector: 'service.istio.io/canonical-name=test',
-      })
-      expect(clientMock.listNamespacedPod).toHaveBeenCalledWith({
-        namespace: 'default',
-        labelSelector: 'service.istio.io/canonical-name=test-rabbitmq-cluster',
-      })
-      expect(labels).toEqual({ rabbit: 'yes' })
-    })
-
     it('should go through all fallback selectors and return empty object if none found', async () => {
       clientMock.listNamespacedPod.mockResolvedValue({ items: [] })
 
       const labels = await otomiStack.getK8sPodLabelsForWorkload('foo', 'bar')
 
-      expect(clientMock.listNamespacedPod).toHaveBeenCalledTimes(5)
+      expect(clientMock.listNamespacedPod).toHaveBeenCalledTimes(4)
       expect(labels).toEqual({})
     })
 
