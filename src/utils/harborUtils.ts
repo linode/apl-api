@@ -6,6 +6,8 @@ export const HARBOR_ADMIN_USERNAME = 'admin'
 // Harbor's maximum page_size
 const PAGE_SIZE = 100
 const HARBOR_ADMIN_USER_ID = 1
+// Components the user API depends on; optional ones like trivy must not block user maintenance
+const REQUIRED_HEALTHY_COMPONENTS = ['core', 'database']
 
 export interface HarborUser {
   userId: number
@@ -18,6 +20,7 @@ export function isProtectedHarborUser({ userId, username }: HarborUser): boolean
 }
 
 export interface HarborAdminClient {
+  isHealthy(): Promise<boolean>
   listUsers(): Promise<HarborUser[]>
   deleteUser(userId: number): Promise<void>
 }
@@ -29,6 +32,16 @@ export function createHarborAdminClient(
 ): HarborAdminClient {
   const api = axios.create({ baseURL, auth: { username, password }, timeout: 30000 })
   return {
+    async isHealthy() {
+      try {
+        const { data } = await api.get<{ components?: { name: string; status: string }[] }>('/health')
+        return REQUIRED_HEALTHY_COMPONENTS.every((name) =>
+          data.components?.some((component) => component.name === name && component.status === 'healthy'),
+        )
+      } catch {
+        return false
+      }
+    },
     async listUsers() {
       const users: HarborUser[] = []
       for (let page = 1; ; page++) {

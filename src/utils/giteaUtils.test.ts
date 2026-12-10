@@ -26,6 +26,19 @@ describe('giteaUtils', () => {
     )
   })
 
+  it('is healthy when the Gitea health check passes', async () => {
+    mockApi.get.mockResolvedValue({ data: { status: 'pass' } })
+
+    await expect(createGiteaAdminClient('u', 'p').isHealthy()).resolves.toBe(true)
+    expect(mockApi.get).toHaveBeenCalledWith('http://gitea-http.gitea.svc.cluster.local:3000/api/healthz')
+  })
+
+  it('is not healthy when the Gitea health check fails or Gitea is unreachable', async () => {
+    mockApi.get.mockRejectedValue(new axios.AxiosError('Request failed with status code 503'))
+
+    await expect(createGiteaAdminClient('u', 'p').isHealthy()).resolves.toBe(false)
+  })
+
   it('lists users across all pages', async () => {
     const page1 = Array.from({ length: 50 }, (_, i) => ({ login: `user${i}`, email: `user${i}@example.com` }))
     mockApi.get

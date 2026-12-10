@@ -44,6 +44,38 @@ describe('harborUtils', () => {
     expect(mockApi.get).toHaveBeenNthCalledWith(2, '/users', { params: { page: 2, page_size: 100 } })
   })
 
+  it.each([
+    [
+      'core and database are healthy',
+      [
+        { name: 'core', status: 'healthy' },
+        { name: 'database', status: 'healthy' },
+        { name: 'trivy', status: 'unhealthy' },
+      ],
+      true,
+    ],
+    [
+      'the database is unhealthy',
+      [
+        { name: 'core', status: 'healthy' },
+        { name: 'database', status: 'unhealthy' },
+      ],
+      false,
+    ],
+    ['core is missing', [{ name: 'database', status: 'healthy' }], false],
+  ])('is healthy when %s: %s', async (_case, components, expected) => {
+    mockApi.get.mockResolvedValue({ data: { status: 'unhealthy', components } })
+
+    await expect(createHarborAdminClient('u', 'p').isHealthy()).resolves.toBe(expected)
+    expect(mockApi.get).toHaveBeenCalledWith('/health')
+  })
+
+  it('is not healthy when Harbor is unreachable', async () => {
+    mockApi.get.mockRejectedValue(new axios.AxiosError('connect ECONNREFUSED'))
+
+    await expect(createHarborAdminClient('u', 'p').isHealthy()).resolves.toBe(false)
+  })
+
   it('deletes a user by id', async () => {
     mockApi.delete.mockResolvedValue({})
 
