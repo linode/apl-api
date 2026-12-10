@@ -22,6 +22,7 @@ export interface GiteaUser {
 }
 
 export interface GiteaAdminClient {
+  isHealthy(): Promise<boolean>
   listUsers(): Promise<GiteaUser[]>
   listUserRepos(username: string): Promise<string[]>
   deleteUser(username: string): Promise<void>
@@ -42,7 +43,18 @@ export function createGiteaAdminClient(
   baseURL = GITEA_INTERNAL_API_URL,
 ): GiteaAdminClient {
   const api = axios.create({ baseURL, auth: { username, password }, timeout: 30000 })
+  // Gitea serves its health check at /api/healthz, outside the /api/v1 base path
+  const healthzUrl = new URL('../healthz', `${baseURL}/`).toString()
   return {
+    async isHealthy() {
+      try {
+        // Gitea answers 503 when its database or cache is unavailable
+        await api.get(healthzUrl)
+        return true
+      } catch {
+        return false
+      }
+    },
     async listUsers() {
       const users = await listAllPages<{ login: string; email: string }>(api, '/admin/users')
       return users.map(({ login, email }) => ({ username: login, email }))
