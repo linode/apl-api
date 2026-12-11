@@ -13,7 +13,3 @@ afterAll(() => {
 // supertest sockets under load (observed as random "socket hang up" / timeouts
 // in the api(.v2).authz suites). Retry instead of fighting a 3rd-party flake.
 jest.retryTimes(2)
-
-// AUTH_PROVIDER defaults to dex, but most suites cover the Keycloak user flows
-// (users stored as secrets in apl-users). Dex suites set it explicitly per test stack.
-process.env.AUTH_PROVIDER ??= 'keycloak'

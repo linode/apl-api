@@ -1080,22 +1080,6 @@ paths:
         '200':
           description: Successfully removed cloudtty url
 
-  '/v1/maintenance/import-keycloak-users':
-    post:
-      operationId: importKeycloakUsers
-      x-eov-operation-handler: v1/maintenance
-      description: Create a Dex user for every user secret in apl-users (Keycloak to Dex migration)
-      x-aclSchema: KeycloakUserImport
-      responses:
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '200':
-          description: Per-user import result
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/KeycloakUserImport'
-
   '/v1/maintenance/delete-gitea-users':
     post:
       operationId: deleteGiteaUsers
@@ -1810,7 +1794,7 @@ paths:
     post:
       operationId: logout
       x-eov-operation-handler: v2/user/logout
-      description: Log out the current session. Revokes the user's Dex SSO session (when AUTH_PROVIDER is dex), in addition to the client's existing oauth2-proxy sign-out flow.
+      description: Log out the current session. Revokes the user's Dex SSO session, in addition to the client's existing oauth2-proxy sign-out flow.
       x-aclSchema: UserLogout
       responses:
         '204':
@@ -1820,7 +1804,7 @@ paths:
     post:
       operationId: resetOwnPassword
       x-eov-operation-handler: v2/user/reset-password
-      description: Self-service password reset for the caller's own Dex account. Requires AUTH_PROVIDER=dex and proof of the current password.
+      description: Self-service password reset for the caller's own Dex account. Requires proof of the current password.
       x-aclSchema: ResetPasswordRequest
       requestBody:
         content:
@@ -2902,8 +2886,6 @@ components:
       $ref: 'kubecfg.yaml#/Kubecfg'
     K8sVersion:
       $ref: 'k8sVersion.yaml#/K8sVersion'
-    KeycloakUserImport:
-      $ref: 'keycloakUserImport.yaml#/KeycloakUserImport'
     GiteaUserDeletion:
       $ref: 'giteaUserDeletion.yaml#/GiteaUserDeletion'
     HarborUserDeletion:

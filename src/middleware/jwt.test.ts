@@ -13,7 +13,6 @@ jest.mock('../utils/sealedSecretUtils', () => {
     __esModule: true,
     ...originalModule,
     createPlatformSealedSecretManifest: jest.fn().mockResolvedValue('mock-sealed-secret-yaml'),
-    createUserSealedSecret: jest.fn().mockResolvedValue('mock-user-sealed-secret-yaml'),
   }
 })
 

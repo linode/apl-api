@@ -1,8 +1,8 @@
 import jwt, { SignOptions } from 'jsonwebtoken'
 import nock from 'nock'
-import { cleanEnv, SSO_ISSUER } from 'src/validators'
+import { cleanEnv, SSO_ISSUER, SSO_JWKS_URI } from 'src/validators'
 
-const env = cleanEnv({ SSO_ISSUER })
+const env = cleanEnv({ SSO_ISSUER, SSO_JWKS_URI })
 
 const privateKey = `-----BEGIN RSA PRIVATE KEY-----
 MIIEowIBAAKCAQEAwaZ3afW0/zYy3HfJwAAr83PDdZvADuSJ6jTZk1+jprdHdG6P
@@ -45,7 +45,8 @@ const nockReply = {
   ],
 }
 
-nock(env.SSO_ISSUER).persist().get('/protocol/openid-connect/certs').reply(200, nockReply)
+const jwksUrl = new URL(env.SSO_JWKS_URI)
+nock(jwksUrl.origin).persist().get(jwksUrl.pathname).reply(200, nockReply)
 
 export default function getToken(groups: string[], roles?: string[]): string {
   const payload = {

@@ -11,7 +11,6 @@ import { cloneDeep, isEmpty, isEqual, map, merge, omit, pick, set, unset } from 
 import { getAppList, getAppSchema } from 'src/app'
 import {
   APL_SECRETS_NAMESPACE,
-  APL_USERS_NAMESPACE,
   GIT_DEFAULT_CONFIG,
   GIT_LEGACY_CONFIG,
   GITEA_SECRETS_NAME,
@@ -77,8 +76,6 @@ import {
   Service,
   ServiceSpec,
   Session,
-  KeycloakUserImport,
-  KeycloakUserImportResult,
   GiteaUserDeletion,
   GiteaUserDeletionResult,
   HarborUserDeletion,
@@ -107,7 +104,6 @@ import { assertServiceNameNotReserved } from 'src/utils/serviceUtils'
 import { deepQuote } from 'src/utils/yamlUtils'
 import {
   API_NAMESPACE,
-  AUTH_PROVIDER,
   CATALOG_CACHE_PATH,
   cleanEnv,
   CUSTOM_ROOT_CA,
@@ -150,10 +146,8 @@ import {
   getTeamSecretsFromK8s,
   isK8sReachable,
   mergeCanaryServices,
-  readUserSecretsFromK8s,
   setApiStatusInConfigMap,
   toK8sService,
-  UserSecretData,
   watchPodUntilRunning,
 } from './k8s-operations'
 import CloudTty, { ttyId } from './tty'
@@ -196,7 +190,6 @@ import { isKnativeSupported } from './utils/k8sUtils'
 import { getV1ObjectFromApl } from './utils/manifests'
 import { hashPassword } from './utils/passwordUtils'
 import {
-  createUserSealedSecret,
   encryptAndMergeSecrets,
   ensureEncryptedData,
   ensureSealedSecretMetadata,
@@ -207,15 +200,7 @@ import {
   removeSettingsSecrets,
   sealedSecretManifest,
 } from './utils/sealedSecretUtils'
-import {
-  deriveDexGroups,
-  dexPasswordToUser,
-  getKeycloakUsers,
-  getUserSecretData,
-  isValidUsername,
-  listUserSecretData,
-  userSecretDataToUser,
-} from './utils/userUtils'
+import { deriveDexGroups, dexPasswordToUser, isValidUsername } from './utils/userUtils'
 import { defineClusterId, ObjectStorageClient } from './utils/wizardUtils'
 import { fetchWorkloadCatalog } from './utils/workloadUtils'
 import KubeCfgGenerator from './kubecfg'
@@ -228,7 +213,6 @@ const debug = Debug('otomi:otomi-stack')
 
 const env = cleanEnv({
   API_NAMESPACE,
-  AUTH_PROVIDER,
   CATALOG_CACHE_PATH,
   CUSTOM_ROOT_CA,
   DEFAULT_PLATFORM_ADMIN_EMAIL,
@@ -459,7 +443,6 @@ export default class OtomiStack {
       'hasExternalIDP',
       'isPreInstalled',
       'aiEnabled',
-      'oidc.authenticationLayer',
       'git.repoUrl',
       'git.branch',
       'git.username',
@@ -1113,7 +1096,7 @@ export default class OtomiStack {
   }
 
   async deleteAplTeam(id: string): Promise<void> {
-    if (env.AUTH_PROVIDER === 'dex') await this.removeTeamFromDexUsers(id)
+    await this.removeTeamFromDexUsers(id)
     const filePaths = await this.deleteTeamObjects(id)
     await this.doDeleteDeployment(filePaths)
   }
@@ -1301,11 +1284,7 @@ export default class OtomiStack {
   }
 
   private async listAllUsers(): Promise<User[]> {
-    if (env.AUTH_PROVIDER === 'dex') {
-      return (await listDexPasswords()).map(dexPasswordToUser)
-    }
-    const usersData = await listUserSecretData(this.getAplNamespaceSealedSecrets.bind(this))
-    return usersData.map((u) => userSecretDataToUser(u))
+    return (await listDexPasswords()).map(dexPasswordToUser)
   }
 
   private trimUserForSession(user: User, sessionUser: SessionUser): User {
@@ -1326,23 +1305,22 @@ export default class OtomiStack {
     }
 
     const initialPassword = this.resolveInitialPassword(data.initialPassword)
-    const user: User = { ...data, id: uuidv4(), initialPassword }
+    // Only fields Dex stores, so the response matches a later GET.
+    const user: User = {
+      ...pick(data, ['email', 'isPlatformAdmin', 'isTeamAdmin', 'teams']),
+      id: uuidv4(),
+      initialPassword,
+    }
 
     this.validateUserTeamsExist(user)
     await this.assertUserEmailAvailable(user.email)
 
-    if (env.AUTH_PROVIDER === 'dex') {
-      await this.provisionDexUser(user, initialPassword)
-      return user
-    }
-
-    const aplRecord = await this.saveUser(user)
-    await this.doDeployment(aplRecord)
+    await this.provisionDexUser(user, initialPassword)
     return user
   }
 
   private resolveInitialPassword(suppliedPassword?: string): string {
-    if (env.AUTH_PROVIDER !== 'dex' || !suppliedPassword) {
+    if (!suppliedPassword) {
       return this.generateInitialPassword()
     }
     this.assertPasswordLength(suppliedPassword)
@@ -1378,56 +1356,7 @@ export default class OtomiStack {
   }
 
   private async listExistingUserEmails(): Promise<string[]> {
-    if (env.AUTH_PROVIDER === 'dex') {
-      return (await listDexPasswords()).map((p) => p.email)
-    }
-
-    const existingUsers = await listUserSecretData(this.getAplNamespaceSealedSecrets.bind(this))
-    const emails = existingUsers.map((u) => u.email)
-    if (!env.isDev) {
-      emails.push(...(await this.fetchKeycloakEmailsNotIn(emails)))
-    }
-    return emails
-  }
-
-  private async fetchKeycloakEmailsNotIn(existingEmails: string[]): Promise<string[]> {
-    const { cluster } = await this.getSettings(['cluster'])
-    const keycloak = this.getApp('keycloak')
-    const keycloakBaseUrl = `https://keycloak.${cluster?.domainSuffix}`
-    const realm = 'otomi'
-    const username = keycloak?.values?.adminUsername as string
-    const platformSecrets = await getSecretValues(PLATFORM_SECRETS_NAME, APL_SECRETS_NAMESPACE)
-    const adminPassword = platformSecrets?.adminPassword
-    if (!adminPassword) {
-      throw new HttpError(500, 'Admin password not found in platform secrets')
-    }
-    const keycloakEmails = await getKeycloakUsers(keycloakBaseUrl, realm, username, adminPassword)
-    return keycloakEmails.filter((email) => !existingEmails.includes(email))
-  }
-
-  async importKeycloakUsers(): Promise<KeycloakUserImport> {
-    this.assertKeycloakUserImportAllowed()
-    const userSecrets = await readUserSecretsFromK8s()
-    const dexEmails = new Set((await listDexPasswords()).map((password) => password.email))
-    const results: KeycloakUserImportResult[] = []
-    for (const userSecret of userSecrets) {
-      results.push(await this.importKeycloakUser(userSecret, dexEmails))
-    }
-    return { results }
-  }
-
-  private assertKeycloakUserImportAllowed(): void {
-    if (env.AUTH_PROVIDER !== 'dex' || !this.isKeycloakEnabled()) {
-      throw new BadRequestError('Importing Keycloak users requires Dex as authentication layer and Keycloak enabled.')
-    }
-  }
-
-  private isKeycloakEnabled(): boolean {
-    try {
-      return this.getApp('keycloak').values?.enabled !== false
-    } catch {
-      return false
-    }
+    return (await listDexPasswords()).map((p) => p.email)
   }
 
   async deleteGiteaUsers(dryRun = false): Promise<GiteaUserDeletion> {
@@ -1536,36 +1465,6 @@ export default class OtomiStack {
     }
   }
 
-  private async importKeycloakUser(
-    userSecret: UserSecretData,
-    dexEmails: Set<string>,
-  ): Promise<KeycloakUserImportResult> {
-    const { email } = userSecret
-    if (email === env.DEFAULT_PLATFORM_ADMIN_EMAIL) {
-      return { email, status: 'skipped', reason: 'Platform admin is a Dex static password.' }
-    }
-    if (dexEmails.has(email)) return { email, status: 'exists' }
-    return this.createDexUserFromSecret(userSecret)
-  }
-
-  private async createDexUserFromSecret(userSecret: UserSecretData): Promise<KeycloakUserImportResult> {
-    const { email } = userSecret
-    const teams = this.keepExistingTeams(userSecret.teams)
-    const initialPassword = this.generateInitialPassword()
-    try {
-      await this.provisionDexUser({ ...userSecretDataToUser(userSecret), teams }, initialPassword)
-      return { email, status: 'created', initialPassword, teams }
-    } catch (err) {
-      if (err instanceof AlreadyExists) return { email, status: 'exists' }
-      return { email, status: 'failed', reason: err instanceof Error ? err.message : String(err) }
-    }
-  }
-
-  private keepExistingTeams(teamIds: string[]): string[] {
-    const existingTeamIds = new Set(this.getTeamIds())
-    return teamIds.filter((teamId) => existingTeamIds.has(teamId))
-  }
-
   private async provisionDexUser(user: User, plaintextPassword: string): Promise<void> {
     const passwordHash = await hashPassword(plaintextPassword)
     await createDexPassword({
@@ -1578,19 +1477,8 @@ export default class OtomiStack {
   }
 
   async getUser(id: string, sessionUser: SessionUser): Promise<User> {
-    const user =
-      env.AUTH_PROVIDER === 'dex'
-        ? (await this.lookupDexUser(id)).user
-        : userSecretDataToUser(await this.requireUserSecretData(id))
+    const { user } = await this.lookupDexUser(id)
     return this.trimUserForSession(user, sessionUser)
-  }
-
-  private async requireUserSecretData(id: string): Promise<UserSecretData> {
-    const userData = await getUserSecretData(id, this.fileStore)
-    if (!userData) {
-      throw new NotExistError(`User ${id} not found`)
-    }
-    return userData
   }
 
   private async lookupDexUser(id: string): Promise<{ match: Password; user: User }> {
@@ -1606,10 +1494,6 @@ export default class OtomiStack {
       throw new ForbiddenError('Only platform admins can modify user details.')
     }
 
-    return env.AUTH_PROVIDER === 'dex' ? this.editDexUser(id, data) : this.editGitUser(id, data)
-  }
-
-  private async editDexUser(id: string, data: User): Promise<User> {
     return withDexGroupLock(() => this.editDexUserLocked(id, data))
   }
 
@@ -1617,12 +1501,11 @@ export default class OtomiStack {
     const { match, user: existingUser } = await this.lookupDexUser(id)
     // email is immutable in Dex
     if (data.email !== undefined && data.email !== existingUser.email) {
-      throw new BadRequestError('User email cannot be changed when AUTH_PROVIDER is dex.')
+      throw new BadRequestError('User email cannot be changed.')
     }
     // groups are merged individually so an omitted field is kept, not wiped.
     const user: User = {
       ...existingUser,
-      ...data,
       id,
       email: existingUser.email,
       isPlatformAdmin: data.isPlatformAdmin ?? existingUser.isPlatformAdmin,
@@ -1645,17 +1528,6 @@ export default class OtomiStack {
     return user
   }
 
-  private async editGitUser(id: string, data: User): Promise<User> {
-    const existingData = await this.requireUserSecretData(id)
-    const existingUser = userSecretDataToUser(existingData)
-    const user: User = { ...existingUser, ...data, id, initialPassword: existingUser.initialPassword }
-    this.validateUserTeamsExist(user)
-
-    const aplRecord = await this.saveUser(user)
-    await this.doDeployment(aplRecord)
-    return user
-  }
-
   private validateUserTeamsExist(user: User): void {
     const existingTeamIds = new Set(this.getTeamIds())
     const userTeamIds = user.teams ?? []
@@ -1668,14 +1540,6 @@ export default class OtomiStack {
   }
 
   async deleteUser(id: string): Promise<void> {
-    if (env.AUTH_PROVIDER === 'dex') {
-      await this.deleteDexUser(id)
-      return
-    }
-    await this.deleteGitUser(id)
-  }
-
-  private async deleteDexUser(id: string): Promise<void> {
     // Deleting an identity cascades to its password record, so on retry the password may
     // already be gone. Look up both instead of gating on the password alone.
     const [passwords, identities] = await Promise.all([listDexPasswords(), listUserIdentitiesByUserId(id)])
@@ -1689,18 +1553,6 @@ export default class OtomiStack {
       await deleteDexUserIdentity(identity.userId, identity.connectorId)
     }
     await deleteDexPassword(email)
-  }
-
-  private async deleteGitUser(id: string): Promise<void> {
-    const existingData = await this.requireUserSecretData(id)
-    if (existingData.email === env.DEFAULT_PLATFORM_ADMIN_EMAIL) {
-      throw new ForbiddenError('Cannot delete the default platform admin user')
-    }
-
-    const sealedSecretPath = getNamespaceSealedSecretsValuesFilePath(APL_USERS_NAMESPACE, id)
-    await this.git.removeFile(sealedSecretPath)
-
-    await this.doDeleteDeployment([sealedSecretPath])
   }
 
   private canTeamAdminUpdateUserTeams(sessionUser: SessionUser, existingUser: User, updatedUserTeams: string[]) {
@@ -1747,15 +1599,6 @@ export default class OtomiStack {
       throw new ForbiddenError("Only platform admins or team admins can modify a user's team memberships.")
     }
 
-    return env.AUTH_PROVIDER === 'dex'
-      ? this.editDexTeamUsers(data, sessionUser)
-      : this.editGitTeamUsers(data, sessionUser)
-  }
-
-  private async editDexTeamUsers(
-    data: Pick<User, 'id' | 'teams'>[],
-    sessionUser: SessionUser,
-  ): Promise<Pick<User, 'id' | 'teams'>[]> {
     return withDexGroupLock(async () => {
       const dexPasswords = await listDexPasswords()
       const updatedUsers: Pick<User, 'id' | 'teams'>[] = []
@@ -1794,34 +1637,6 @@ export default class OtomiStack {
       match.groups = newGroups
     }
     return { id: updatedUser.id!, teams: updatedUser.teams || [] }
-  }
-
-  private async editGitTeamUsers(
-    data: Pick<User, 'id' | 'teams'>[],
-    sessionUser: SessionUser,
-  ): Promise<Pick<User, 'id' | 'teams'>[]> {
-    const aplRecords: AplRecord[] = []
-    const updatedUsers: Pick<User, 'id' | 'teams'>[] = []
-
-    for (const userData of data) {
-      if (!userData.id) {
-        throw new NotExistError(`User id is required`)
-      }
-      if (!userData.teams) {
-        throw new BadRequestError(`User teams is required`)
-      }
-      const existingData = await this.requireUserSecretData(userData.id)
-      const existingUser = userSecretDataToUser(existingData)
-      this.assertCanUpdateUserTeams(sessionUser, existingUser, userData.teams as string[])
-
-      const updatedUser: User = { ...existingUser, teams: userData.teams }
-      const aplRecord = await this.saveUser(updatedUser)
-      aplRecords.push(aplRecord)
-      updatedUsers.push({ id: updatedUser.id!, teams: updatedUser.teams || [] })
-    }
-
-    await this.doDeployments(aplRecords)
-    return updatedUsers
   }
 
   getTeamAplCodeRepos(teamId: string): AplCodeRepoResponse[] {
@@ -3203,24 +3018,6 @@ export default class OtomiStack {
     }
   }
 
-  async saveUser(user: User): Promise<AplRecord> {
-    debug(`Saving user ${user.email}`)
-
-    if (!user.id) {
-      throw new Error('User id not set')
-    }
-
-    // Write SealedSecret manifest with all user fields encrypted
-    const sealedSecretYaml = await createUserSealedSecret(user)
-    const sealedSecretPath = getNamespaceSealedSecretsValuesFilePath(APL_USERS_NAMESPACE, user.id)
-    await this.git.writeTextFile(sealedSecretPath, sealedSecretYaml)
-
-    // Store the actual SealedSecret manifest in the fileStore so it stays in sync with disk
-    const content = parseYaml(sealedSecretYaml) as unknown as AplObject
-
-    return { filePath: sealedSecretPath, content }
-  }
-
   async saveTeam(aplTeamObject: AplTeamObject): Promise<AplRecord> {
     const teamId = aplTeamObject.metadata.labels['apl.io/teamId']
     debug(`Saving team ${teamId}`)
@@ -3304,7 +3101,7 @@ export default class OtomiStack {
 
   // Best-effort: a Dex failure here must not block the client's logout flow.
   async logout(user: SessionUser): Promise<void> {
-    if (env.AUTH_PROVIDER !== 'dex' || !user.sub) return
+    if (!user.sub) return
     try {
       await terminateSessionsByUser(decodeDexUserId(user.sub))
     } catch (err) {
@@ -3314,9 +3111,6 @@ export default class OtomiStack {
   }
 
   async resetOwnPassword(user: SessionUser, currentPassword: string, newPassword: string): Promise<void> {
-    if (env.AUTH_PROVIDER !== 'dex') {
-      throw new ForbiddenError('Self-service password reset is only available when AUTH_PROVIDER is dex.')
-    }
     if (user.email === env.DEFAULT_PLATFORM_ADMIN_EMAIL) {
       throw new ForbiddenError(
         "The default platform admin's password is managed via cluster configuration and cannot be reset here.",

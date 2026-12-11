@@ -2,12 +2,11 @@ import { encryptSecretItem } from '@linode/kubeseal-encrypt'
 import { X509Certificate } from 'crypto'
 import Debug from 'debug'
 import { get, isEmpty, unset } from 'lodash'
-import { APL_USERS_NAMESPACE } from 'src/constants'
-import { SealedSecretManifestRequest, SealedSecretManifestResponse, User } from 'src/otomi-models'
+import { SealedSecretManifestRequest, SealedSecretManifestResponse } from 'src/otomi-models'
 import { cleanEnv } from 'src/validators'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { ValidationError } from '../error'
-import { getSealedSecretsCertificate, isK8sReachable, UserSecretData } from '../k8s-operations'
+import { getSealedSecretsCertificate, isK8sReachable } from '../k8s-operations'
 
 const debug = Debug('otomi:sealedSecretUtils')
 const env = cleanEnv({})
@@ -144,23 +143,9 @@ export async function ensureEncryptedData(
   return result
 }
 
-export function sealedSecretToUserData(manifest: SealedSecretManifestResponse): UserSecretData {
-  const data = manifest.spec.encryptedData
-  return {
-    id: manifest.metadata.name,
-    email: data.email || '',
-    firstName: data.firstName || '',
-    lastName: data.lastName || '',
-    initialPassword: data.initialPassword || '',
-    isPlatformAdmin: data.isPlatformAdmin === 'true',
-    isTeamAdmin: data.isTeamAdmin === 'true',
-    teams: typeof data.teams === 'string' ? JSON.parse(data.teams) : data.teams || [],
-  } as UserSecretData
-}
-
 /**
  * Creates a SealedSecret manifest for a platform-level secret (not team-scoped).
- * Used for secrets in apl-secrets, apl-users, and other platform namespaces.
+ * Used for secrets in apl-secrets and other platform namespaces.
  */
 export async function createPlatformSealedSecretManifest(
   name: string,
@@ -200,27 +185,6 @@ export async function createPlatformSealedSecretManifest(
   }
 
   return stringifyYaml(manifest, undefined, { indent: 4, sortMapEntries: true })
-}
-
-/**
- * Creates a SealedSecret manifest YAML for a user in the apl-users namespace.
- * All user fields are encrypted as individual keys.
- */
-export async function createUserSealedSecret(user: User): Promise<string> {
-  const namespace = APL_USERS_NAMESPACE
-  const name = user.id as string
-
-  const data: Record<string, string> = {
-    email: user.email,
-    firstName: user.firstName || '',
-    lastName: user.lastName || '',
-    initialPassword: user.initialPassword || '',
-    isPlatformAdmin: String(user.isPlatformAdmin || false),
-    isTeamAdmin: String(user.isTeamAdmin || false),
-    teams: JSON.stringify(user.teams || []),
-  }
-
-  return createPlatformSealedSecretManifest(name, namespace, data)
 }
 
 /**
