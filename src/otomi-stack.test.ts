@@ -404,8 +404,6 @@ describe('Users tests', () => {
   const defaultPlatformAdmin: User = {
     id: 'user-1',
     email: `platform-admin@${domainSuffix}`,
-    firstName: 'platform',
-    lastName: 'admin',
     isPlatformAdmin: true,
     isTeamAdmin: false,
     teams: [],
@@ -413,8 +411,6 @@ describe('Users tests', () => {
   const anyPlatformAdmin: User = {
     id: 'user-2',
     email: `any-admin@${domainSuffix}`,
-    firstName: 'any',
-    lastName: 'admin',
     isPlatformAdmin: true,
     isTeamAdmin: false,
     teams: [],
@@ -422,8 +418,6 @@ describe('Users tests', () => {
   const teamAdmin: User = {
     id: 'user-3',
     email: `team-admin@${domainSuffix}`,
-    firstName: 'team',
-    lastName: 'admin',
     isPlatformAdmin: false,
     isTeamAdmin: true,
     teams: [],
@@ -431,8 +425,6 @@ describe('Users tests', () => {
   const teamMember1: User = {
     id: 'user-4',
     email: `team-member1@${domainSuffix}`,
-    firstName: 'team1',
-    lastName: 'member1',
     isPlatformAdmin: false,
     isTeamAdmin: false,
     teams: [],
@@ -440,8 +432,6 @@ describe('Users tests', () => {
   const teamMember2: User = {
     id: 'user-5',
     email: `team-member2@${domainSuffix}`,
-    firstName: 'team2',
-    lastName: 'member2',
     isPlatformAdmin: false,
     isTeamAdmin: false,
     teams: [],
@@ -545,9 +535,6 @@ describe('Users tests', () => {
       expect(users[0]).toHaveProperty('isPlatformAdmin')
       expect(users[0]).toHaveProperty('isTeamAdmin')
       expect(users[0]).toHaveProperty('teams')
-      // Should not have firstName/lastName
-      expect(users[0]).not.toHaveProperty('firstName')
-      expect(users[0]).not.toHaveProperty('lastName')
     })
 
     it('should throw 403 for regular user in getAllUsers', async () => {
@@ -563,16 +550,14 @@ describe('Users tests', () => {
   describe('User Creation Validation', () => {
     describe('Username Length Validation', () => {
       it('should not create a user with less than 3 characters', async () => {
-        await expect(otomiStack.createUser({ email: 'a@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'a@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'Username (the part of the email before "@") must be between 3 and 30 characters.',
         })
       })
 
       it('should not create a user with more than 30 characters', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'Username (the part of the email before "@") must be between 3 and 30 characters.',
         })
@@ -581,27 +566,21 @@ describe('Users tests', () => {
 
     describe('Username Format Validation', () => {
       it('should not create a user if the username starts with non-alphanumeric characters', async () => {
-        await expect(otomiStack.createUser({ email: '-abc@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject(
-          {
-            code: 400,
-            publicMessage: 'Invalid username (the part of the email before "@") format.',
-          },
-        )
+        await expect(otomiStack.createUser({ email: '-abc@b.c' })).rejects.toMatchObject({
+          code: 400,
+          publicMessage: 'Invalid username (the part of the email before "@") format.',
+        })
       })
 
       it('should not create a user if the username ends with non-alphanumeric characters', async () => {
-        await expect(otomiStack.createUser({ email: 'abc-@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject(
-          {
-            code: 400,
-            publicMessage: 'Invalid username (the part of the email before "@") format.',
-          },
-        )
+        await expect(otomiStack.createUser({ email: 'abc-@b.c' })).rejects.toMatchObject({
+          code: 400,
+          publicMessage: 'Invalid username (the part of the email before "@") format.',
+        })
       })
 
       it('should not create a user if the username includes consecutive non-alphanumeric characters', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'ab--c@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'ab--c@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'Invalid username (the part of the email before "@") format.',
         })
@@ -634,38 +613,25 @@ describe('Users tests', () => {
         expect(result.teams).toEqual(['team1', 'team2'])
         expect(mockCreateDexPassword).toHaveBeenCalled()
       })
-
-      it('should allow creating a user without a firstName or lastName', async () => {
-        const result = await otomiStack.createUser({ email: 'no-name-user@dev.linode-apl.net' } as User)
-
-        expect(result.email).toEqual('no-name-user@dev.linode-apl.net')
-        expect(mockCreateDexPassword).toHaveBeenCalled()
-      })
     })
 
     describe('Reserved Username Validation', () => {
       it('should not create a user with gitea reserved usernames', async () => {
-        await expect(otomiStack.createUser({ email: 'user@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject(
-          {
-            code: 400,
-            publicMessage: 'This username (the part of the email before "@") is reserved.',
-          },
-        )
+        await expect(otomiStack.createUser({ email: 'user@b.c' })).rejects.toMatchObject({
+          code: 400,
+          publicMessage: 'This username (the part of the email before "@") is reserved.',
+        })
       })
 
       it('should not create a user with the reserved platform admin username', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'otomi-admin@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'otomi-admin@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'This username (the part of the email before "@") is reserved.',
         })
       })
 
       it('should not create a user with gitea reserved user patterns', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'a.keys@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'a.keys@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage:
             'Usernames (the part of the email before "@") ending with .keys, .gpg, .rss, or .atom are not allowed.',
@@ -680,11 +646,25 @@ describe('Users tests', () => {
         const user = { ...defaultPlatformAdmin, id: 'user-3', email: 'edit@dev.linode-apl.net' }
         createTestUser(otomiStack, user)
 
-        const updated = { ...user, firstName: 'edited' }
+        const updated = { ...user, isTeamAdmin: true }
         const result = await otomiStack.editUser(user.id, updated, platformAdminSession)
 
-        expect(result.firstName).toBe('edited')
+        expect(result.isTeamAdmin).toBe(true)
         expect(mockUpdateDexPassword).toHaveBeenCalled()
+      })
+
+      it('should not report fields that Dex does not store', async () => {
+        const user = { ...defaultPlatformAdmin, id: 'user-names', email: 'names@dev.linode-apl.net' }
+        createTestUser(otomiStack, user)
+
+        const result = await otomiStack.editUser(
+          user.id,
+          { ...user, firstName: 'edited' } as User,
+          platformAdminSession,
+        )
+
+        expect(result).not.toHaveProperty('firstName')
+        expect(await otomiStack.getUser(user.id, platformAdminSession)).not.toHaveProperty('firstName')
       })
 
       it('should not allow non-platform admin to edit a user', async () => {
@@ -807,7 +787,7 @@ describe('Users tests', () => {
         createTestTeam(otomiStack, 'team2')
 
         // Pre-create users in Dex
-        createTestUser(otomiStack, { ...sessionUser, firstName: 'Session', lastName: 'User' })
+        createTestUser(otomiStack, sessionUser)
         createTestUser(otomiStack, teamAdmin)
         createTestUser(otomiStack, teamMember1)
         createTestUser(otomiStack, teamMember2)
@@ -927,8 +907,6 @@ describe('Users tests', () => {
 
       await otomi.createUser({
         email: 'newuser@example.com',
-        firstName: 'New',
-        lastName: 'User',
         isPlatformAdmin: true,
         isTeamAdmin: false,
         teams: ['blue'],
@@ -1001,8 +979,6 @@ describe('Users tests', () => {
       await expect(
         otomi.createUser({
           email: 'newuser@example.com',
-          firstName: 'New',
-          lastName: 'User',
           isPlatformAdmin: false,
           isTeamAdmin: false,
           teams: [],

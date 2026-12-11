@@ -30,8 +30,6 @@ const mockKubecfg = {
 const mockUser = {
   id: 'user1',
   email: 'user@one.com',
-  firstName: 'user',
-  lastName: 'one',
   isPlatformAdmin: false,
   isTeamAdmin: false,
   teams: ['team1'],
@@ -210,8 +208,6 @@ describe('API authz tests', () => {
   describe('Platform Admin /users endpoint tests', () => {
     const userData = {
       email: 'user@one.com',
-      firstName: 'user',
-      lastName: 'one',
       teams: ['team1'],
     }
 
@@ -281,8 +277,6 @@ describe('API authz tests', () => {
   describe('Team Admin /users endpoint tests', () => {
     const userData = {
       email: 'user@one.com',
-      firstName: 'user',
-      lastName: 'one',
       isPlatformAdmin: false,
       isTeamAdmin: false,
     }
@@ -322,8 +316,6 @@ describe('API authz tests', () => {
   describe('Team Member /users endpoint tests', () => {
     const userData = {
       email: 'user@one.com',
-      firstName: 'user',
-      lastName: 'one',
       isPlatformAdmin: false,
       isTeamAdmin: false,
     }

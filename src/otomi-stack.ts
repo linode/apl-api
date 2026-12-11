@@ -1305,7 +1305,12 @@ export default class OtomiStack {
     }
 
     const initialPassword = this.resolveInitialPassword(data.initialPassword)
-    const user: User = { ...data, id: uuidv4(), initialPassword }
+    // Only fields Dex stores, so the response matches a later GET.
+    const user: User = {
+      ...pick(data, ['email', 'isPlatformAdmin', 'isTeamAdmin', 'teams']),
+      id: uuidv4(),
+      initialPassword,
+    }
 
     this.validateUserTeamsExist(user)
     await this.assertUserEmailAvailable(user.email)
@@ -1501,7 +1506,6 @@ export default class OtomiStack {
     // groups are merged individually so an omitted field is kept, not wiped.
     const user: User = {
       ...existingUser,
-      ...data,
       id,
       email: existingUser.email,
       isPlatformAdmin: data.isPlatformAdmin ?? existingUser.isPlatformAdmin,
