@@ -47,8 +47,6 @@ jest.mock('./k8s-operations', () => {
     getKubernetesVersion: jest.fn().mockResolvedValue('x.x.x'),
     getSecretValues: jest.fn().mockResolvedValue({ adminPassword: 'test-admin-password' }),
     getTeamSecretsFromK8s: jest.fn().mockResolvedValue([]),
-    getUserSecretFromK8s: jest.fn().mockResolvedValue(undefined),
-    listUserSecretsFromK8s: jest.fn().mockResolvedValue([]),
     k8sdelete: jest.fn(),
     watchPodUntilRunning: jest.fn(),
     getSealedSecretsCertificate: jest.fn().mockResolvedValue(''),
@@ -255,6 +253,7 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can get all users', async () => {
+      jest.spyOn(otomiStack, 'getAllUsers').mockResolvedValue([mockUser] as any)
       await agent.get('/v1/users').set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
     })
 
@@ -297,6 +296,7 @@ describe('API authz tests', () => {
     })
 
     test('team admin can get all users with basic info', async () => {
+      jest.spyOn(otomiStack, 'getAllUsers').mockResolvedValue([mockUser] as any)
       await agent.get('/v1/users').set('Authorization', `Bearer ${teamAdminToken}`).expect(200)
     })
 
@@ -358,25 +358,6 @@ describe('API authz tests', () => {
         .send({ id: 'user1' })
         .set('Authorization', `Bearer ${teamMemberToken}`)
         .expect(403)
-    })
-  })
-
-  describe('Maintenance import-keycloak-users endpoint tests', () => {
-    const url = '/v1/maintenance/import-keycloak-users'
-
-    test('platform admin can import keycloak users', async () => {
-      jest.spyOn(otomiStack, 'importKeycloakUsers').mockResolvedValue({ results: [] })
-      await agent.post(url).set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
-    })
-
-    test('team admin cannot import keycloak users', async () => {
-      const spy = jest.spyOn(otomiStack, 'importKeycloakUsers')
-      await agent.post(url).set('Authorization', `Bearer ${teamAdminToken}`).expect(403)
-      expect(spy).not.toHaveBeenCalled()
-    })
-
-    test('team member cannot import keycloak users', async () => {
-      await agent.post(url).set('Authorization', `Bearer ${teamMemberToken}`).expect(403)
     })
   })
 

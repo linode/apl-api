@@ -6,7 +6,7 @@ import { verifyJwt } from './jwt-verification'
 describe('verifyJwt', () => {
   const base = { sub: 'sub-1', email: 'jane@example.com', groups: ['team-demo'] }
 
-  // Keycloak omits name for users without a first and last name; that must not block login.
+  // An IdP may omit name for users without a first and last name; that must not block login.
   it('accepts a token without a name claim', async () => {
     mockJwtVerify.mockResolvedValue({ payload: base })
     await expect(verifyJwt('Bearer t')).resolves.toMatchObject(base)

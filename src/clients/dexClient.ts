@@ -52,7 +52,7 @@ let client: DexClient | undefined
 
 function getDexClient(): DexClient {
   if (!env.DEX_GRPC_ADDRESS) {
-    throw new DexProvisionError('DEX_GRPC_ADDRESS must be set when AUTH_PROVIDER=dex')
+    throw new DexProvisionError('DEX_GRPC_ADDRESS must be set')
   }
   if (!client) {
     // Secured by Istio mtls and Authorization policy

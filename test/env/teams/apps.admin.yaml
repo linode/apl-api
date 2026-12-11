@@ -10,7 +10,6 @@ teamConfig:
             grafana: {}
             harbor: {}
             istio: {}
-            keycloak: {}
             knative: {}
             tekton: {}
             loki: {}

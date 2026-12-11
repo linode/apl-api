@@ -1,85 +1,6 @@
-import axios from 'axios'
 import { DEX_NO_GROUPS_SENTINEL } from 'src/clients/dexConstants'
 import type { Password } from 'src/clients/dexClient'
-import { SealedSecretManifestResponse, User } from 'src/otomi-models'
-import { cleanEnv, ROOT_KEYCLOAK_USER } from 'src/validators'
-import { FileStore } from '../fileStore/file-store'
-import { getUserSecretFromK8s, isK8sReachable, listUserSecretsFromK8s, UserSecretData } from '../k8s-operations'
-import { sealedSecretToUserData } from './sealedSecretUtils'
-
-const env = cleanEnv({
-  ROOT_KEYCLOAK_USER,
-})
-
-async function getKeycloakToken(keycloakBaseUrl: string, realm: string, username: string, password: string) {
-  try {
-    const response = await axios.post(
-      `${keycloakBaseUrl}/realms/${realm}/protocol/openid-connect/token`,
-      new URLSearchParams({
-        grant_type: 'password',
-        client_id: 'admin-cli',
-        username,
-        password,
-      }),
-      {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-      },
-    )
-
-    return response.data.access_token
-  } catch (error) {
-    console.error('Failed to get access token:', error.response?.data || error.message)
-    throw error
-  }
-}
-
-export async function getKeycloakUsers(
-  keycloakBaseUrl: string,
-  realm: string,
-  username: string,
-  password: string,
-): Promise<string[]> {
-  try {
-    const token = await getKeycloakToken(keycloakBaseUrl, realm, username, password)
-    const url = `${keycloakBaseUrl}/admin/realms/${realm}/users`
-
-    const response = await axios.get(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    })
-
-    const users = [] as string[]
-    for (const user of response.data) {
-      if (user.username === env.ROOT_KEYCLOAK_USER) continue
-      users.push(user.email)
-    }
-    return users
-  } catch (error) {
-    if (error.response) {
-      console.error('Failed to fetch users:', error.response)
-      if (error.response.status === 403)
-        console.error('Permission denied. Check if the token has the necessary permissions.')
-    } else console.error('Failed to fetch users:', error.message)
-
-    return []
-  }
-}
-
-export function userSecretDataToUser(data: UserSecretData): User {
-  return {
-    id: data.id,
-    email: data.email,
-    firstName: data.firstName,
-    lastName: data.lastName,
-    initialPassword: data.initialPassword,
-    isPlatformAdmin: data.isPlatformAdmin,
-    isTeamAdmin: data.isTeamAdmin,
-    teams: data.teams,
-  } as User
-}
+import { User } from 'src/otomi-models'
 
 export interface GroupSource {
   isPlatformAdmin?: boolean
@@ -147,7 +68,7 @@ const reservedUsernames = [
   'user',
   'v2',
   'gitea-actions',
-  // reserved for keycloak root user
+  // reserved for the platform admin account
   'otomi-admin',
 ]
 
@@ -175,22 +96,4 @@ export function isValidUsername(username: string): { valid: boolean; error: stri
   }
 
   return { valid: true, error: null }
-}
-
-export async function listUserSecretData(
-  getAplNamespaceSealedSecrets: (namespace: string) => SealedSecretManifestResponse[],
-): Promise<UserSecretData[]> {
-  if (env.isDev && !(await isK8sReachable())) {
-    return getAplNamespaceSealedSecrets('apl-users').map((m) => sealedSecretToUserData(m))
-  }
-  return listUserSecretsFromK8s()
-}
-
-export async function getUserSecretData(id: string, fileStore: FileStore): Promise<UserSecretData | undefined> {
-  if (env.isDev && !(await isK8sReachable())) {
-    const manifest = fileStore.getNamespaceResource('AplNamespaceSealedSecret', id, 'apl-users')
-    if (!manifest) return undefined
-    return sealedSecretToUserData(manifest as SealedSecretManifestResponse)
-  }
-  return getUserSecretFromK8s(id)
 }
