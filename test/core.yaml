@@ -66,9 +66,6 @@ k8s:
     - name: monitoring
       disableIstioInjection: true
     - name: otomi
-    - name: rabbitmq
-      app: rabbitmq
-      disableIstioInjection: true
     - name: redis
       app: prometheus
       disableIstioInjection: true
@@ -173,8 +170,6 @@ adminApps:
     deps: [prometheus, grafana]
   - name: kyverno
     tags: [security]
-  - name: rabbitmq
-    tags: [messaging]
 
 teamApps:
   - name: alertmanager

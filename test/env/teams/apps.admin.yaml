@@ -14,7 +14,6 @@ teamConfig:
             tekton: {}
             loki: {}
             prometheus: {}
-            rabbitmq: {}
             sealed-secrets: {}
             trivy: {}
             otel: {}
