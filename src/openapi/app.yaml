@@ -23,7 +23,6 @@ AppList:
     - loki
     - otel
     - prometheus
-    - rabbitmq
     - tekton
     - sealed-secrets
     - trivy
