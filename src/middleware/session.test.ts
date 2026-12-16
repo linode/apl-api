@@ -96,7 +96,6 @@ jest.mock('src/validators', () => ({
 jest.mock('src/otomi-stack', () => ({
   __esModule: true,
   default: mockOtomiStack,
-  rootPath: '/tmp/otomi/values',
 }))
 
 jest.mock('src/jwt-verification', () => ({
@@ -386,6 +385,39 @@ describe('session middleware', () => {
 
       expect(req.otomi).toBe(readOnlyStack)
       expect(next).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('routes that open their own worktree', () => {
+    const runOn = async (path: string) => {
+      await sessionModule.getSessionStack()
+      const middleware = sessionModule.sessionMiddleware(undefined as unknown as http.Server)
+      const next = jest.fn()
+      await middleware({ ...createRequest('POST'), path } as unknown as Request, createResponse(), next)
+      return next
+    }
+
+    it.each(['/v2/teams/demo/netpols', '/v2/teams/demo/netpols/web', '/v2/teams/demo/NETPOLS'])(
+      'does not create a session for %s',
+      async (path) => {
+        const next = await runOn(path)
+
+        expect(mockUuidv4).not.toHaveBeenCalled()
+        expect(mockSessionInitGitWorktree).not.toHaveBeenCalled()
+        expect(next).toHaveBeenCalledTimes(1)
+      },
+    )
+
+    it('still creates a session for a path that only starts the same', async () => {
+      await runOn('/v2/teams/demo/netpolsx')
+
+      expect(mockUuidv4).toHaveBeenCalledTimes(1)
+    })
+
+    it('is still blocked while the API is locked', async () => {
+      readOnlyStack.locked = true
+
+      await expect(runOn('/v2/teams/demo/netpols')).rejects.toHaveProperty('constructor.name', 'ApiLockedError')
     })
   })
 

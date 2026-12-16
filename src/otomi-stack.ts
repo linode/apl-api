@@ -205,6 +205,7 @@ import { deriveDexGroups, dexPasswordToUser, isValidUsername } from './utils/use
 import { defineClusterId, ObjectStorageClient } from './utils/wizardUtils'
 import { fetchWorkloadCatalog } from './utils/workloadUtils'
 import KubeCfgGenerator from './kubecfg'
+import { GIT_WORKTREES_PATH } from './values/worktree'
 
 interface ExcludedApp extends App {
   managed: boolean
@@ -242,7 +243,6 @@ const env = cleanEnv({
   KUBECONFIG_ALLOW_INSECURE,
 })
 
-export const rootPath = '/tmp/otomi/values'
 const clusterSettingsFilePath = 'env/settings/cluster.yaml'
 const MIN_USER_PASSWORD_LENGTH = 8
 const MAX_USER_PASSWORD_BYTES = 72
@@ -313,7 +313,7 @@ export default class OtomiStack {
 
   getRepoPath() {
     if (env.isTest || this.sessionId === 'main') return env.GIT_LOCAL_PATH
-    return `${rootPath}/${this.sessionId}`
+    return `${GIT_WORKTREES_PATH}/${this.sessionId}`
   }
 
   async init(): Promise<void> {
@@ -1233,50 +1233,6 @@ export default class OtomiStack {
   getAllAplNetpols(): AplNetpolResponse[] {
     const files = this.fileStore.getAllTeamResourcesByKind('AplTeamNetworkControl')
     return Array.from(files.values()) as AplNetpolResponse[]
-  }
-
-  async createAplNetpol(teamId: string, data: AplNetpolRequest): Promise<AplNetpolResponse> {
-    if (data.metadata.name.length < 2)
-      throw new ValidationError('Network policy name must be at least 2 characters long')
-    if (this.fileStore.getTeamResource('AplTeamNetworkControl', teamId, data.metadata.name)) {
-      throw new AlreadyExists('Network policy name already exists')
-    }
-
-    const teamObject = toTeamObject(teamId, data)
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplNetpolResponse
-  }
-
-  getAplNetpol(teamId: string, name: string): AplNetpolResponse {
-    const netpol = this.fileStore.getTeamResource('AplTeamNetworkControl', teamId, name)
-    if (!netpol) {
-      throw new NotExistError(`Network policy ${name} not found in team ${teamId}`)
-    }
-    return netpol as AplNetpolResponse
-  }
-
-  async editAplNetpol(
-    teamId: string,
-    name: string,
-    data: AplNetpolRequest | DeepPartial<AplNetpolRequest>,
-    patch = false,
-  ): Promise<AplNetpolResponse> {
-    const existing = this.getAplNetpol(teamId, name)
-    const updatedSpec = patch
-      ? merge(cloneDeep(existing.spec), data.spec)
-      : ({ ...existing.spec, ...data.spec } as Netpol)
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplNetpolResponse
-  }
-
-  async deleteAplNetpol(teamId: string, name: string): Promise<void> {
-    const filePath = await this.deleteTeamConfigItem('AplTeamNetworkControl', teamId, name)
-    await this.doDeleteDeployment([filePath])
   }
 
   async getAllUsers(sessionUser: SessionUser): Promise<Array<User>> {
