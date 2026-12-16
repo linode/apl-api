@@ -50,17 +50,6 @@ SettingsInfo:
         hasExternalIDP:
           type: boolean
           default: false
-        oidc:
-          type: object
-          additionalProperties: false
-          properties:
-            authenticationLayer:
-              type: string
-              enum:
-                - dex
-                - keycloak
-              default: dex
-              description: Which app every consumer authenticates against.
         git:
           properties:
             repoUrl:
