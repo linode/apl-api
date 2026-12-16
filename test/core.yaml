@@ -31,9 +31,6 @@ k8s:
       disableIstioInjection: true
     - name: dex
       app: dex
-    - name: keycloak
-    - name: apl-keycloak-operator
-      disableIstioInjection: true
     - name: knative-serving
       app: knative
       disablePolicyChecks: true
@@ -69,9 +66,6 @@ k8s:
     - name: monitoring
       disableIstioInjection: true
     - name: otomi
-    - name: rabbitmq
-      app: rabbitmq
-      disableIstioInjection: true
     - name: redis
       app: prometheus
       disableIstioInjection: true
@@ -138,10 +132,6 @@ adminApps:
     tags: [demo]
   - name: istio
     tags: [ingress, egress, routing, security, tls, observability, policies]
-  - name: keycloak
-    path: /admin/otomi/console/
-    tags: [auth, sso]
-    ownHost: true
   - name: knative
     tags: [serverless, functions]
     deps: [istio]
@@ -180,8 +170,6 @@ adminApps:
     deps: [prometheus, grafana]
   - name: kyverno
     tags: [security]
-  - name: rabbitmq
-    tags: [messaging]
 
 teamApps:
   - name: alertmanager

@@ -10,12 +10,10 @@ teamConfig:
             grafana: {}
             harbor: {}
             istio: {}
-            keycloak: {}
             knative: {}
             tekton: {}
             loki: {}
             prometheus: {}
-            rabbitmq: {}
             sealed-secrets: {}
             trivy: {}
             otel: {}
