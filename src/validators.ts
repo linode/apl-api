@@ -61,21 +61,16 @@ export const GIT_REPO_URL = str({
 export const GIT_USER = str({ desc: 'The git username', default: undefined })
 export const SSO_ISSUER = str({
   desc: 'Expected JWT issuer URL',
-  example: 'https://keycloak.example.com/realms/otomi',
-  devDefault: 'https://keycloak.example.com/realms/otomi',
+  example: 'https://dex.example.com',
+  devDefault: 'https://dex.example.com',
 })
 export const SSO_JWKS_URI = str({
   desc: 'Expected JWT issuer URL',
-  example: 'https://keycloak.example.com/realms/otomi/protocol/openid-connect/certs',
-  devDefault: 'https://keycloak.example.com/realms/otomi/protocol/openid-connect/certs',
-})
-export const AUTH_PROVIDER = str({
-  desc: 'Identity provider apl-api provisions users into: dex (default) or keycloak (no-op here)',
-  choices: ['keycloak', 'dex'],
-  default: 'dex',
+  example: 'https://dex.example.com/keys',
+  devDefault: 'https://dex.example.com/keys',
 })
 export const DEX_GRPC_ADDRESS = str({
-  desc: 'host:port of the Dex gRPC API. Required when AUTH_PROVIDER=dex.',
+  desc: 'host:port of the Dex gRPC API.',
   example: 'dex-grpc.dex.svc:5557',
   devDefault: 'localhost:5557',
   default: undefined,
@@ -120,10 +115,6 @@ export const OBJ_STORAGE_APPS = json({
     { appId: 'loki', required: false },
     { appId: 'kubeflow-pipelines', required: true },
   ],
-})
-export const ROOT_KEYCLOAK_USER = str({
-  desc: 'The default username for the root keycloak user for administrative purposes.',
-  default: 'otomi-admin',
 })
 export const EXPRESS_PAYLOAD_LIMIT = str({
   desc: 'The express payload limit',

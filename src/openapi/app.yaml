@@ -15,7 +15,6 @@ AppList:
     - grafana
     - harbor
     - istio
-    - keycloak
     - knative
     - kserve
     - kubeflow-pipelines

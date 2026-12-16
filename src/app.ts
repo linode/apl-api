@@ -202,7 +202,7 @@ export async function initApp(inOtomiStack?: OtomiStack) {
   let server: Server | undefined
   if (!inOtomiStack && !env.isTest) {
     // This prevents JWT verification failures during startup
-    // Skip JWKS check in development mode to allow local development without Keycloak
+    // Skip JWKS check in development mode to allow local development without Dex
     if (!env.isDev) {
       await waitForJwksReady()
     } else {
