@@ -15,6 +15,7 @@ import { FileStore as AppFileStore } from './fileStore/file-store'
 import { pathExists, unlink } from 'fs-extra'
 import { Git } from './git'
 import { extractRepositoryRefs, getAuthenticatedGitClient } from './utils/codeRepoUtils'
+import { deriveDexGroups } from './utils/userUtils'
 
 jest.mock('./tty', () => ({
   __esModule: true,
@@ -40,19 +41,6 @@ jest.mock('src/utils', () => {
   }
 })
 
-jest.mock('src/utils/userUtils', () => {
-  const originalModule = jest.requireActual('src/utils/userUtils')
-
-  return {
-    __esModule: true,
-    ...originalModule,
-    getKeycloakUsers: jest.fn().mockResolvedValue([]),
-  }
-})
-
-const mockListUserSecretsFromK8s = jest.fn().mockResolvedValue([])
-const mockGetUserSecretFromK8s = jest.fn().mockResolvedValue(undefined)
-const mockReadUserSecretsFromK8s = jest.fn().mockResolvedValue([])
 const mockGiteaClient = {
   isHealthy: jest.fn(),
   listUsers: jest.fn(),
@@ -80,9 +68,6 @@ jest.mock('./k8s-operations', () => {
   return {
     __esModule: true,
     ...originalModule,
-    listUserSecretsFromK8s: (...args: any[]) => mockListUserSecretsFromK8s(...args),
-    getUserSecretFromK8s: (...args: any[]) => mockGetUserSecretFromK8s(...args),
-    readUserSecretsFromK8s: (...args: any[]) => mockReadUserSecretsFromK8s(...args),
     getSecretValues: jest.fn().mockResolvedValue({ adminPassword: 'test-admin-password' }),
     getKubernetesVersion: jest.fn().mockResolvedValue('1.33.0'),
   }
@@ -118,7 +103,6 @@ jest.mock('./utils/sealedSecretUtils', () => {
     __esModule: true,
     ...originalModule,
     createPlatformSealedSecretManifest: jest.fn().mockResolvedValue('mock-sealed-secret-yaml'),
-    createUserSealedSecret: jest.fn().mockResolvedValue('mock-user-sealed-secret-yaml'),
   }
 })
 
@@ -143,32 +127,21 @@ beforeAll(async () => {
   await loadSpec()
 })
 
-// Track users created in tests for K8s mock
-const testK8sUsers: any[] = []
+// Dex password records returned by the mocked listDexPasswords
+const testDexPasswords: any[] = []
 
 beforeEach(() => {
-  testK8sUsers.length = 0
-  mockListUserSecretsFromK8s.mockResolvedValue([])
-  mockGetUserSecretFromK8s.mockResolvedValue(undefined)
+  testDexPasswords.length = 0
+  mockListDexPasswords.mockImplementation(async () => [...testDexPasswords])
 })
 
-// Helper functions for FileStore-based tests
 function createTestUser(otomiStack: OtomiStack, user: User): void {
-  const k8sUser = {
-    id: user.id,
+  testDexPasswords.push({
     email: user.email,
-    firstName: user.firstName || '',
-    lastName: user.lastName || '',
-    initialPassword: user.initialPassword || '',
-    isPlatformAdmin: user.isPlatformAdmin || false,
-    isTeamAdmin: user.isTeamAdmin || false,
-    teams: user.teams || [],
-  }
-  testK8sUsers.push(k8sUser)
-  mockListUserSecretsFromK8s.mockResolvedValue([...testK8sUsers])
-  mockGetUserSecretFromK8s.mockImplementation((id: string) => {
-    const found = testK8sUsers.find((u) => u.id === id)
-    return Promise.resolve(found || undefined)
+    hash: Buffer.from('$2a$10$testhash'),
+    username: user.email.split('@')[0],
+    userId: user.id,
+    groups: deriveDexGroups(user),
   })
 }
 
@@ -370,19 +343,6 @@ describe('Work with values', () => {
   })
 })
 
-describe('Settings info', () => {
-  test('includes the OIDC authentication layer', async () => {
-    const otomiStack = new OtomiStack()
-    jest.spyOn(otomiStack, 'getSettings').mockResolvedValue({
-      otomi: { version: 'latest', oidc: { authenticationLayer: 'dex' } },
-    })
-
-    await expect(otomiStack.getSettingsInfo()).resolves.toMatchObject({
-      otomi: { oidc: { authenticationLayer: 'dex' } },
-    })
-  })
-})
-
 describe('Workload values', () => {
   let otomiStack: OtomiStack
   beforeEach(async () => {
@@ -444,8 +404,6 @@ describe('Users tests', () => {
   const defaultPlatformAdmin: User = {
     id: 'user-1',
     email: `platform-admin@${domainSuffix}`,
-    firstName: 'platform',
-    lastName: 'admin',
     isPlatformAdmin: true,
     isTeamAdmin: false,
     teams: [],
@@ -453,8 +411,6 @@ describe('Users tests', () => {
   const anyPlatformAdmin: User = {
     id: 'user-2',
     email: `any-admin@${domainSuffix}`,
-    firstName: 'any',
-    lastName: 'admin',
     isPlatformAdmin: true,
     isTeamAdmin: false,
     teams: [],
@@ -462,8 +418,6 @@ describe('Users tests', () => {
   const teamAdmin: User = {
     id: 'user-3',
     email: `team-admin@${domainSuffix}`,
-    firstName: 'team',
-    lastName: 'admin',
     isPlatformAdmin: false,
     isTeamAdmin: true,
     teams: [],
@@ -471,8 +425,6 @@ describe('Users tests', () => {
   const teamMember1: User = {
     id: 'user-4',
     email: `team-member1@${domainSuffix}`,
-    firstName: 'team1',
-    lastName: 'member1',
     isPlatformAdmin: false,
     isTeamAdmin: false,
     teams: [],
@@ -480,8 +432,6 @@ describe('Users tests', () => {
   const teamMember2: User = {
     id: 'user-5',
     email: `team-member2@${domainSuffix}`,
-    firstName: 'team2',
-    lastName: 'member2',
     isPlatformAdmin: false,
     isTeamAdmin: false,
     teams: [],
@@ -508,9 +458,10 @@ describe('Users tests', () => {
     })
     jest.spyOn(otomiStack, 'doDeleteDeployment').mockResolvedValue()
     jest.spyOn(otomiStack, 'doDeployment').mockResolvedValue()
-    jest.spyOn(otomiStack, 'getApp').mockReturnValue({ id: 'keycloak' })
+    mockCreateDexPassword.mockClear()
+    mockUpdateDexPassword.mockClear()
 
-    // Pre-create platform admin users in FileStore
+    // Pre-create platform admin users in Dex
     createTestUser(otomiStack, defaultPlatformAdmin)
     createTestUser(otomiStack, anyPlatformAdmin)
   })
@@ -542,13 +493,14 @@ describe('Users tests', () => {
       mockGit = mockDeep<Git>()
       otomiStack.git = mockGit
 
-      // Pre-create test user in FileStore
+      // Pre-create test user in Dex
       createTestUser(otomiStack, teamMember1)
     })
 
     it('should return full user for platform admin', async () => {
       const result = await otomiStack.getUser(teamMember1.id!, platformAdminSession)
-      expect(result).toMatchObject(teamMember1)
+      const { id, email, isPlatformAdmin, isTeamAdmin, teams } = teamMember1
+      expect(result).toMatchObject({ id, email, isPlatformAdmin, isTeamAdmin, teams })
     })
 
     it('should return limited user info for team admin', async () => {
@@ -583,9 +535,6 @@ describe('Users tests', () => {
       expect(users[0]).toHaveProperty('isPlatformAdmin')
       expect(users[0]).toHaveProperty('isTeamAdmin')
       expect(users[0]).toHaveProperty('teams')
-      // Should not have firstName/lastName
-      expect(users[0]).not.toHaveProperty('firstName')
-      expect(users[0]).not.toHaveProperty('lastName')
     })
 
     it('should throw 403 for regular user in getAllUsers', async () => {
@@ -601,16 +550,14 @@ describe('Users tests', () => {
   describe('User Creation Validation', () => {
     describe('Username Length Validation', () => {
       it('should not create a user with less than 3 characters', async () => {
-        await expect(otomiStack.createUser({ email: 'a@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'a@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'Username (the part of the email before "@") must be between 3 and 30 characters.',
         })
       })
 
       it('should not create a user with more than 30 characters', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'Username (the part of the email before "@") must be between 3 and 30 characters.',
         })
@@ -619,27 +566,21 @@ describe('Users tests', () => {
 
     describe('Username Format Validation', () => {
       it('should not create a user if the username starts with non-alphanumeric characters', async () => {
-        await expect(otomiStack.createUser({ email: '-abc@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject(
-          {
-            code: 400,
-            publicMessage: 'Invalid username (the part of the email before "@") format.',
-          },
-        )
+        await expect(otomiStack.createUser({ email: '-abc@b.c' })).rejects.toMatchObject({
+          code: 400,
+          publicMessage: 'Invalid username (the part of the email before "@") format.',
+        })
       })
 
       it('should not create a user if the username ends with non-alphanumeric characters', async () => {
-        await expect(otomiStack.createUser({ email: 'abc-@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject(
-          {
-            code: 400,
-            publicMessage: 'Invalid username (the part of the email before "@") format.',
-          },
-        )
+        await expect(otomiStack.createUser({ email: 'abc-@b.c' })).rejects.toMatchObject({
+          code: 400,
+          publicMessage: 'Invalid username (the part of the email before "@") format.',
+        })
       })
 
       it('should not create a user if the username includes consecutive non-alphanumeric characters', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'ab--c@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'ab--c@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'Invalid username (the part of the email before "@") format.',
         })
@@ -656,8 +597,7 @@ describe('Users tests', () => {
           }),
         ).rejects.toThrow(new NotExistError('Team(s) not found: team-does-not-exist'))
 
-        expect(mockGit.writeTextFile).not.toHaveBeenCalled()
-        expect(otomiStack.doDeployment).not.toHaveBeenCalled()
+        expect(mockCreateDexPassword).not.toHaveBeenCalled()
       })
 
       it('should allow creating a user in existing teams', async () => {
@@ -671,42 +611,27 @@ describe('Users tests', () => {
         })
 
         expect(result.teams).toEqual(['team1', 'team2'])
-        expect(mockGit.writeTextFile).toHaveBeenCalled()
-        expect(otomiStack.doDeployment).toHaveBeenCalled()
-      })
-
-      it('should allow creating a user without a firstName or lastName', async () => {
-        const result = await otomiStack.createUser({ email: 'no-name-user@dev.linode-apl.net' } as User)
-
-        expect(result.email).toEqual('no-name-user@dev.linode-apl.net')
-        expect(mockGit.writeTextFile).toHaveBeenCalled()
-        expect(otomiStack.doDeployment).toHaveBeenCalled()
+        expect(mockCreateDexPassword).toHaveBeenCalled()
       })
     })
 
     describe('Reserved Username Validation', () => {
       it('should not create a user with gitea reserved usernames', async () => {
-        await expect(otomiStack.createUser({ email: 'user@b.c', firstName: 'a', lastName: 'b' })).rejects.toMatchObject(
-          {
-            code: 400,
-            publicMessage: 'This username (the part of the email before "@") is reserved.',
-          },
-        )
+        await expect(otomiStack.createUser({ email: 'user@b.c' })).rejects.toMatchObject({
+          code: 400,
+          publicMessage: 'This username (the part of the email before "@") is reserved.',
+        })
       })
 
-      it('should not create a user with keycloak root user username', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'otomi-admin@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+      it('should not create a user with the reserved platform admin username', async () => {
+        await expect(otomiStack.createUser({ email: 'otomi-admin@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage: 'This username (the part of the email before "@") is reserved.',
         })
       })
 
       it('should not create a user with gitea reserved user patterns', async () => {
-        await expect(
-          otomiStack.createUser({ email: 'a.keys@b.c', firstName: 'a', lastName: 'b' }),
-        ).rejects.toMatchObject({
+        await expect(otomiStack.createUser({ email: 'a.keys@b.c' })).rejects.toMatchObject({
           code: 400,
           publicMessage:
             'Usernames (the part of the email before "@") ending with .keys, .gpg, .rss, or .atom are not allowed.',
@@ -721,13 +646,25 @@ describe('Users tests', () => {
         const user = { ...defaultPlatformAdmin, id: 'user-3', email: 'edit@dev.linode-apl.net' }
         createTestUser(otomiStack, user)
 
-        const updated = { ...user, firstName: 'edited' }
+        const updated = { ...user, isTeamAdmin: true }
         const result = await otomiStack.editUser(user.id, updated, platformAdminSession)
 
-        expect(result.firstName).toBe('edited')
+        expect(result.isTeamAdmin).toBe(true)
+        expect(mockUpdateDexPassword).toHaveBeenCalled()
+      })
 
-        // Verify SealedSecret was written via Git
-        expect(mockGit.writeTextFile).toHaveBeenCalled()
+      it('should not report fields that Dex does not store', async () => {
+        const user = { ...defaultPlatformAdmin, id: 'user-names', email: 'names@dev.linode-apl.net' }
+        createTestUser(otomiStack, user)
+
+        const result = await otomiStack.editUser(
+          user.id,
+          { ...user, firstName: 'edited' } as User,
+          platformAdminSession,
+        )
+
+        expect(result).not.toHaveProperty('firstName')
+        expect(await otomiStack.getUser(user.id, platformAdminSession)).not.toHaveProperty('firstName')
       })
 
       it('should not allow non-platform admin to edit a user', async () => {
@@ -765,8 +702,7 @@ describe('Users tests', () => {
         ),
       ).rejects.toThrow(new NotExistError('Team(s) not found: team-does-not-exist'))
 
-      expect(mockGit.writeTextFile).not.toHaveBeenCalled()
-      expect(otomiStack.doDeployment).not.toHaveBeenCalled()
+      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
     })
 
     it('should allow editing a user into existing teams', async () => {
@@ -792,8 +728,7 @@ describe('Users tests', () => {
       )
 
       expect(result.teams).toEqual(['team1', 'team2'])
-      expect(mockGit.writeTextFile).toHaveBeenCalled()
-      expect(otomiStack.doDeployment).toHaveBeenCalled()
+      expect(mockUpdateDexPassword).toHaveBeenCalled()
     })
 
     describe('canTeamAdminUpdateUserTeams', () => {
@@ -848,8 +783,11 @@ describe('Users tests', () => {
         teamMember1.teams = ['team1']
         teamMember2.teams = ['team2']
 
-        // Pre-create users in FileStore
-        createTestUser(otomiStack, { ...sessionUser, firstName: 'Session', lastName: 'User' })
+        createTestTeam(otomiStack, 'team1')
+        createTestTeam(otomiStack, 'team2')
+
+        // Pre-create users in Dex
+        createTestUser(otomiStack, sessionUser)
         createTestUser(otomiStack, teamAdmin)
         createTestUser(otomiStack, teamMember1)
         createTestUser(otomiStack, teamMember2)
@@ -927,38 +865,17 @@ describe('Users tests', () => {
   })
 
   describe('Dex provisioning', () => {
-    const originalAuthProvider = process.env.AUTH_PROVIDER
-
     afterEach(() => {
-      process.env.AUTH_PROVIDER = originalAuthProvider
       jest.clearAllMocks()
       // useInMemoryDex installs implementations that clearAllMocks keeps; restore the defaults.
       mockUpdateDexPassword.mockReset().mockResolvedValue(undefined)
       mockListDexPasswords.mockReset().mockResolvedValue([])
     })
 
-    // env.AUTH_PROVIDER is captured once, at module-load time, by otomi-stack.ts's own cleanEnv() call.
-    // Toggling process.env.AUTH_PROVIDER between tests only takes effect if we reset the module registry
-    // and re-import otomi-stack (and its FileStore dependency) fresh, mirroring the pattern already used
-    // for env-dependent module behavior in src/middleware/session.test.ts.
-    async function getTestStack(authProvider: 'keycloak' | 'dex'): Promise<OtomiStack> {
-      process.env.AUTH_PROVIDER = authProvider
-
-      // jest.isolateModules(Async) loads a private, sandboxed copy of the module graph for the
-      // duration of the callback and then restores the file's shared module registry — unlike
-      // jest.resetModules(), it does not leave later describe blocks in this file (which `require()`
-      // 'src/middleware' etc. ad hoc) pointing at a different module instance than the one
-      // statically imported at the top of this file.
-      let stack!: OtomiStack
-      await jest.isolateModulesAsync(async () => {
-        const FreshOtomiStack = require('src/otomi-stack').default
-
-        const FreshFileStore = require('./fileStore/file-store').FileStore
-
-        stack = new FreshOtomiStack() as OtomiStack
-        await stack.init()
-        stack.fileStore = new FreshFileStore()
-      })
+    async function getTestStack(): Promise<OtomiStack> {
+      const stack = new OtomiStack()
+      await stack.init()
+      stack.fileStore = new AppFileStore()
       stack.git = mockDeep<Git>()
 
       jest.spyOn(stack, 'doDeleteDeployment').mockResolvedValue()
@@ -967,13 +884,12 @@ describe('Users tests', () => {
       jest.spyOn(stack, 'getSettings').mockResolvedValue({
         cluster: { name: 'default-cluster', domainSuffix, provider: 'linode' },
       })
-      jest.spyOn(stack, 'getApp').mockReturnValue({ id: 'keycloak' })
 
       return stack
     }
 
     // A Dex Password record, as returned by ListPasswords — this is the only source of truth
-    // for a dex-provisioned user's email/groups once AUTH_PROVIDER=dex (no SealedSecret exists).
+    // for a user's email/groups.
     function dexPassword(overrides: Partial<{ userId: string; email: string; groups: string[] }> = {}) {
       return {
         email: 'existing@example.com',
@@ -985,28 +901,12 @@ describe('Users tests', () => {
       }
     }
 
-    it('createUser does not call Dex when AUTH_PROVIDER is keycloak', async () => {
-      const otomi = await getTestStack('keycloak')
-      await otomi.createUser({
-        email: 'newuser@example.com',
-        firstName: 'New',
-        lastName: 'User',
-        isPlatformAdmin: false,
-        isTeamAdmin: false,
-        teams: [],
-      } as User)
-
-      expect(mockCreateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('createUser calls Dex CreatePassword with derived groups and a bcrypt hash, and writes nothing to Git, when AUTH_PROVIDER is dex', async () => {
-      const otomi = await getTestStack('dex')
+    it('createUser calls Dex CreatePassword with derived groups and a bcrypt hash, and writes nothing to Git', async () => {
+      const otomi = await getTestStack()
       createTestTeam(otomi, 'blue')
 
       await otomi.createUser({
         email: 'newuser@example.com',
-        firstName: 'New',
-        lastName: 'User',
         isPlatformAdmin: true,
         isTeamAdmin: false,
         teams: ['blue'],
@@ -1024,8 +924,8 @@ describe('Users tests', () => {
       expect(otomi.doDeployment).not.toHaveBeenCalled()
     })
 
-    it('createUser uses an admin-supplied initialPassword when AUTH_PROVIDER is dex', async () => {
-      const otomi = await getTestStack('dex')
+    it('createUser uses an admin-supplied initialPassword', async () => {
+      const otomi = await getTestStack()
 
       const user = await otomi.createUser({
         email: 'chosen@example.com',
@@ -1040,8 +940,8 @@ describe('Users tests', () => {
       expect(await bcrypt.compare('a-chosen-password', call.passwordHash)).toBe(true)
     })
 
-    it('createUser rejects an admin-supplied initialPassword shorter than the minimum, when AUTH_PROVIDER is dex', async () => {
-      const otomi = await getTestStack('dex')
+    it('createUser rejects an admin-supplied initialPassword shorter than the minimum', async () => {
+      const otomi = await getTestStack()
 
       await expect(
         otomi.createUser({
@@ -1056,8 +956,8 @@ describe('Users tests', () => {
       expect(mockCreateDexPassword).not.toHaveBeenCalled()
     })
 
-    it('createUser rejects an admin-supplied initialPassword over 72 bytes, when AUTH_PROVIDER is dex', async () => {
-      const otomi = await getTestStack('dex')
+    it('createUser rejects an admin-supplied initialPassword over 72 bytes', async () => {
+      const otomi = await getTestStack()
 
       await expect(
         otomi.createUser({
@@ -1072,32 +972,13 @@ describe('Users tests', () => {
       expect(mockCreateDexPassword).not.toHaveBeenCalled()
     })
 
-    it('createUser ignores a caller-supplied initialPassword and generates one when AUTH_PROVIDER is keycloak', async () => {
-      const otomi = await getTestStack('keycloak')
-
-      const user = await otomi.createUser({
-        email: 'ignored@example.com',
-        firstName: 'I',
-        lastName: 'G',
-        isPlatformAdmin: false,
-        isTeamAdmin: false,
-        teams: [],
-        initialPassword: 'attempted-password',
-      } as User)
-
-      expect(user.initialPassword).not.toEqual('attempted-password')
-      expect(user.initialPassword!.length).toBeGreaterThan(0)
-    })
-
     it('createUser aborts and writes nothing to Git when Dex provisioning fails', async () => {
       mockCreateDexPassword.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(
         otomi.createUser({
           email: 'newuser@example.com',
-          firstName: 'New',
-          lastName: 'User',
           isPlatformAdmin: false,
           isTeamAdmin: false,
           teams: [],
@@ -1107,9 +988,9 @@ describe('Users tests', () => {
       expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
     })
 
-    it('createUser dedupes against Dex, not Git, when AUTH_PROVIDER is dex', async () => {
+    it('createUser dedupes against Dex, not Git', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ email: 'dupe@example.com' })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(
         otomi.createUser({ email: 'dupe@example.com', isPlatformAdmin: false, isTeamAdmin: false, teams: [] } as User),
@@ -1118,141 +999,11 @@ describe('Users tests', () => {
       expect(mockCreateDexPassword).not.toHaveBeenCalled()
     })
 
-    describe('importKeycloakUsers', () => {
-      afterEach(() => mockReadUserSecretsFromK8s.mockReset().mockResolvedValue([]))
-
-      function userSecret(overrides: Record<string, unknown> = {}) {
-        return {
-          id: 'uuid-kc-1',
-          email: 'kc@example.com',
-          firstName: 'K',
-          lastName: 'C',
-          initialPassword: 'old-keycloak-password',
-          isPlatformAdmin: false,
-          isTeamAdmin: true,
-          teams: ['blue'],
-          ...overrides,
-        }
-      }
-
-      it('creates a Dex user with the same id, email and groups, and a new password', async () => {
-        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
-        const otomi = await getTestStack('dex')
-        createTestTeam(otomi, 'blue')
-
-        const { results } = await otomi.importKeycloakUsers()
-
-        expect(results).toHaveLength(1)
-        expect(results[0]).toMatchObject({ email: 'kc@example.com', status: 'created' })
-        const [{ initialPassword }] = results
-        expect(initialPassword).toBeDefined()
-        expect(initialPassword).not.toEqual('old-keycloak-password')
-        const [[call]] = mockCreateDexPassword.mock.calls
-        expect(call).toMatchObject({ id: 'uuid-kc-1', email: 'kc@example.com', groups: ['team-admin', 'team-blue'] })
-        expect(await bcrypt.compare(initialPassword as string, call.passwordHash)).toBe(true)
-        expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
-        expect(otomi.doDeployment).not.toHaveBeenCalled()
-      })
-
-      it('reports users already in Dex (by email) as exists and leaves them unchanged', async () => {
-        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
-        mockListDexPasswords.mockResolvedValue([dexPassword({ email: 'kc@example.com' })])
-        const otomi = await getTestStack('dex')
-
-        const { results } = await otomi.importKeycloakUsers()
-
-        expect(results).toEqual([{ email: 'kc@example.com', status: 'exists' }])
-        expect(mockCreateDexPassword).not.toHaveBeenCalled()
-        expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-      })
-
-      it('skips the default platform admin, matched by email', async () => {
-        const adminEmail = process.env.DEFAULT_PLATFORM_ADMIN_EMAIL ?? 'platform-admin@dev.linode-apl.net'
-        mockReadUserSecretsFromK8s.mockResolvedValue([
-          userSecret({ id: 'some-other-id', email: adminEmail, isPlatformAdmin: true }),
-        ])
-        const otomi = await getTestStack('dex')
-
-        const { results } = await otomi.importKeycloakUsers()
-
-        expect(results[0]).toMatchObject({ email: adminEmail, status: 'skipped' })
-        expect(results[0].initialPassword).toBeUndefined()
-        expect(mockCreateDexPassword).not.toHaveBeenCalled()
-      })
-
-      it('leaves out teams that no longer exist and returns the teams given', async () => {
-        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret({ teams: ['blue', 'gone'] })])
-        const otomi = await getTestStack('dex')
-        createTestTeam(otomi, 'blue')
-
-        const { results } = await otomi.importKeycloakUsers()
-
-        expect(results[0]).toMatchObject({ status: 'created', teams: ['blue'] })
-        expect(mockCreateDexPassword.mock.calls[0][0].groups).toEqual(['team-admin', 'team-blue'])
-      })
-
-      it('reports a failing user and continues with the rest, without leaking the password', async () => {
-        mockReadUserSecretsFromK8s.mockResolvedValue([
-          userSecret({ id: 'a', email: 'a@example.com', teams: [] }),
-          userSecret({ id: 'b', email: 'b@example.com', teams: [] }),
-        ])
-        mockCreateDexPassword.mockRejectedValueOnce(new Error('dex down'))
-        const otomi = await getTestStack('dex')
-
-        const { results } = await otomi.importKeycloakUsers()
-
-        expect(results[0]).toEqual({ email: 'a@example.com', status: 'failed', reason: 'dex down' })
-        expect(results[1]).toMatchObject({ email: 'b@example.com', status: 'created' })
-      })
-
-      it('creates no duplicates when run twice', async () => {
-        const dexStore: any[] = []
-        mockListDexPasswords.mockImplementation(async () => [...dexStore])
-        mockCreateDexPassword.mockImplementation(async (input: any) => {
-          dexStore.push(dexPassword({ userId: input.id, email: input.email, groups: input.groups }))
-        })
-        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret({ teams: [] })])
-        const otomi = await getTestStack('dex')
-
-        await otomi.importKeycloakUsers()
-        const { results } = await otomi.importKeycloakUsers()
-
-        expect(results).toEqual([{ email: 'kc@example.com', status: 'exists' }])
-        expect(dexStore).toHaveLength(1)
-        mockCreateDexPassword.mockReset().mockResolvedValue(undefined)
-      })
-
-      it('fails instead of reporting an empty import when the user secrets cannot be listed', async () => {
-        mockReadUserSecretsFromK8s.mockRejectedValue(new Error('k8s unreachable'))
-        const otomi = await getTestStack('dex')
-
-        await expect(otomi.importKeycloakUsers()).rejects.toThrow('k8s unreachable')
-      })
-
-      it('returns 400 and does nothing when AUTH_PROVIDER is keycloak', async () => {
-        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
-        const otomi = await getTestStack('keycloak')
-
-        await expect(otomi.importKeycloakUsers()).rejects.toMatchObject({ code: 400 })
-        expect(mockReadUserSecretsFromK8s).not.toHaveBeenCalled()
-        expect(mockCreateDexPassword).not.toHaveBeenCalled()
-      })
-
-      it('returns 400 and does nothing when Keycloak is disabled', async () => {
-        mockReadUserSecretsFromK8s.mockResolvedValue([userSecret()])
-        const otomi = await getTestStack('dex')
-        jest.spyOn(otomi, 'getApp').mockReturnValue({ id: 'keycloak', values: { enabled: false } })
-
-        await expect(otomi.importKeycloakUsers()).rejects.toMatchObject({ code: 400 })
-        expect(mockCreateDexPassword).not.toHaveBeenCalled()
-      })
-    })
-
     describe('deleteGiteaUsers', () => {
       const appValues: Record<string, Record<string, unknown>> = {}
 
-      async function getGiteaTestStack(authProvider: 'keycloak' | 'dex' = 'dex'): Promise<OtomiStack> {
-        const otomi = await getTestStack(authProvider)
+      async function getGiteaTestStack(): Promise<OtomiStack> {
+        const otomi = await getTestStack()
         jest
           .spyOn(otomi, 'getApp')
           .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
@@ -1388,25 +1139,13 @@ describe('Users tests', () => {
         expect(mockGiteaClient.listUsers).not.toHaveBeenCalled()
         expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
       })
-
-      it.each([
-        ['Keycloak is the authentication layer', 'keycloak', {}],
-        ['Keycloak is disabled', 'dex', { keycloak: { enabled: false } }],
-      ] as const)('deletes users when Gitea is enabled, also when %s', async (_case, authProvider, values) => {
-        Object.assign(appValues, values)
-        const otomi = await getGiteaTestStack(authProvider)
-
-        const { results } = await otomi.deleteGiteaUsers()
-
-        expect(results.map((result) => result.status)).toEqual(['deleted', 'deleted'])
-      })
     })
 
     describe('deleteHarborUsers', () => {
       const appValues: Record<string, Record<string, unknown>> = {}
 
-      async function getHarborTestStack(authProvider: 'keycloak' | 'dex' = 'dex'): Promise<OtomiStack> {
-        const otomi = await getTestStack(authProvider)
+      async function getHarborTestStack(): Promise<OtomiStack> {
+        const otomi = await getTestStack()
         jest
           .spyOn(otomi, 'getApp')
           .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
@@ -1515,25 +1254,13 @@ describe('Users tests', () => {
         expect(mockHarborClient.listUsers).not.toHaveBeenCalled()
         expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
       })
-
-      it.each([
-        ['Keycloak is the authentication layer', 'keycloak', {}],
-        ['Keycloak is disabled', 'dex', { keycloak: { enabled: false } }],
-      ] as const)('deletes users when Harbor is enabled, also when %s', async (_case, authProvider, values) => {
-        Object.assign(appValues, values)
-        const otomi = await getHarborTestStack(authProvider)
-
-        const { results } = await otomi.deleteHarborUsers()
-
-        expect(results.map((result) => result.status)).toEqual(['deleted', 'deleted'])
-      })
     })
 
-    it('getUser reads the record back from Dex when AUTH_PROVIDER is dex', async () => {
+    it('getUser reads the record back from Dex', async () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ userId: 'uuid-1', groups: ['platform-admin', 'team-blue'] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       const user = await otomi.getUser('uuid-1', sessionUserArg)
@@ -1547,12 +1274,12 @@ describe('Users tests', () => {
       })
     })
 
-    it('getAllUsers reads the full list back from Dex when AUTH_PROVIDER is dex', async () => {
+    it('getAllUsers reads the full list back from Dex', async () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ userId: 'uuid-1', email: 'a@example.com', groups: ['team-blue'] }),
         dexPassword({ userId: 'uuid-2', email: 'b@example.com', groups: ['platform-admin'] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       const users = await otomi.getAllUsers(sessionUserArg)
@@ -1561,13 +1288,13 @@ describe('Users tests', () => {
       expect(users.map((u) => u.email)).toEqual(['a@example.com', 'b@example.com'])
     })
 
-    it('deleteAplTeam removes the team group from Dex users when AUTH_PROVIDER is dex', async () => {
+    it('deleteAplTeam removes the team group from Dex users', async () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ email: 'a@example.com', groups: ['team-admin', 'team-blue', 'team-red'] }),
         dexPassword({ email: 'b@example.com', groups: ['team-blue'] }),
         dexPassword({ email: 'c@example.com', groups: ['team-red'] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await otomi.deleteAplTeam('blue')
 
@@ -1581,7 +1308,7 @@ describe('Users tests', () => {
     it('deleteAplTeam aborts before deleting the team when the Dex update fails', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-blue'] })])
       mockUpdateDexPassword.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.deleteAplTeam('blue')).rejects.toThrow('dex unavailable')
 
@@ -1603,7 +1330,7 @@ describe('Users tests', () => {
 
     it("concurrent deleteAplTeam calls do not restore each other's removed team groups", async () => {
       const store = useInMemoryDex([dexPassword({ email: 'a@example.com', groups: ['team-blue', 'team-red'] })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await Promise.all([otomi.deleteAplTeam('blue'), otomi.deleteAplTeam('red')])
 
@@ -1614,7 +1341,7 @@ describe('Users tests', () => {
       const store = useInMemoryDex([
         dexPassword({ userId: 'uuid-1', email: 'a@example.com', groups: ['team-blue', 'team-red'] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       createTestTeam(otomi, 'blue')
       createTestTeam(otomi, 'red')
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
@@ -1627,20 +1354,11 @@ describe('Users tests', () => {
       expect(store.get('a@example.com')!.groups).toEqual(['team-admin', 'team-red'])
     })
 
-    it('deleteAplTeam does not call Dex when AUTH_PROVIDER is keycloak', async () => {
-      const otomi = await getTestStack('keycloak')
-
-      await otomi.deleteAplTeam('blue')
-
-      expect(mockListDexPasswords).not.toHaveBeenCalled()
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('editUser looks the record up in Dex, sends newGroups, and writes nothing to Git when AUTH_PROVIDER is dex', async () => {
+    it('editUser looks the record up in Dex, sends newGroups, and writes nothing to Git', async () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ userId: 'uuid-2', email: 'legacy@example.com', groups: [] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       const user = await otomi.editUser('uuid-2', { isTeamAdmin: true } as User, sessionUserArg)
@@ -1660,7 +1378,7 @@ describe('Users tests', () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ userId: 'uuid-5', email: 'changing@example.com', groups: [] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       await otomi.editUser('uuid-5', { initialPassword: 'brand-new-plaintext' } as User, sessionUserArg)
@@ -1680,7 +1398,7 @@ describe('Users tests', () => {
           groups: ['platform-admin', 'team-admin'],
         }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       await otomi.editUser('uuid-priv', { initialPassword: 'brand-new-plaintext' } as User, sessionUserArg)
@@ -1699,7 +1417,7 @@ describe('Users tests', () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ userId: 'uuid-6', email: 'original@example.com', groups: [] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       await expect(
@@ -1713,7 +1431,7 @@ describe('Users tests', () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ userId: 'uuid-6', email: 'original@example.com', groups: [] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       const user = await otomi.editUser('uuid-6', { email: 'original@example.com' } as User, sessionUserArg)
@@ -1726,7 +1444,7 @@ describe('Users tests', () => {
       mockListDexPasswords.mockResolvedValue([
         dexPassword({ userId: 'uuid-7', email: 'shortpw@example.com', groups: [] }),
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       await expect(
@@ -1738,7 +1456,7 @@ describe('Users tests', () => {
 
     it('editTeamUsers looks users up in Dex, calls Dex UpdatePassword with the new groups, and writes nothing to Git', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-1', groups: ['team-blue'] })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       createTestTeam(otomi, 'blue')
       createTestTeam(otomi, 'red')
       const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
@@ -1767,7 +1485,7 @@ describe('Users tests', () => {
         if (email === 'platform-admin@example.com')
           throw new Error('static passwords: read-only cannot update password')
       })
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       createTestTeam(otomi, 'blue')
       createTestTeam(otomi, 'red')
       const sessionUserArg = {
@@ -1794,7 +1512,7 @@ describe('Users tests', () => {
 
     it('editTeamUsers treats reordered memberships as unchanged', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-red', 'team-blue'] })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       createTestTeam(otomi, 'blue')
       createTestTeam(otomi, 'red')
       const sessionUserArg = { isPlatformAdmin: true } as SessionUser
@@ -1807,7 +1525,7 @@ describe('Users tests', () => {
 
     it('editTeamUsers clears memberships while preserving the team-admin role', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-admin', 'team-blue'] })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true } as SessionUser
 
       await expect(otomi.editTeamUsers([{ id: 'uuid-1', teams: [] }], sessionUserArg)).resolves.toEqual([
@@ -1822,7 +1540,7 @@ describe('Users tests', () => {
 
     it('editTeamUsers rejects a request that omits teams instead of wiping all groups in Dex', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-1', groups: ['team-blue'] })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
 
       await expect(
@@ -1834,7 +1552,7 @@ describe('Users tests', () => {
 
     it('editTeamUsers rejects a request naming a team that does not exist instead of persisting it as a Dex group', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-1', groups: ['team-blue'] })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       createTestTeam(otomi, 'blue')
       const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
 
@@ -1851,7 +1569,7 @@ describe('Users tests', () => {
         dexPassword({ userId: 'user-b', email: 'user-b@example.com', groups: ['team-blue'] }),
       ])
       mockUpdateDexPassword.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       createTestTeam(otomi, 'blue')
       createTestTeam(otomi, 'red')
       const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
@@ -1873,7 +1591,7 @@ describe('Users tests', () => {
 
     it('deleteUser looks the record up in Dex, calls Dex DeletePassword, and removes nothing from Git', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-3', email: 'todelete@example.com' })])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await otomi.deleteUser('uuid-3')
 
@@ -1884,7 +1602,7 @@ describe('Users tests', () => {
     it('deleteUser purges the Dex identity (session/token cascade) before deleting the password', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-5', email: 'loggedin@example.com' })])
       mockListUserIdentitiesByUserId.mockResolvedValueOnce([{ userId: 'uuid-5', connectorId: 'local' }])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await otomi.deleteUser('uuid-5')
 
@@ -1900,7 +1618,7 @@ describe('Users tests', () => {
       mockListUserIdentitiesByUserId.mockResolvedValueOnce([
         { userId: 'uuid-6', connectorId: 'google', email: 'resumed@example.com' },
       ])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await otomi.deleteUser('uuid-6')
 
@@ -1911,7 +1629,7 @@ describe('Users tests', () => {
     it('deleteUser is a no-op when neither a password nor an identity remains (already fully purged)', async () => {
       mockListDexPasswords.mockResolvedValue([])
       mockListUserIdentitiesByUserId.mockResolvedValueOnce([])
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.deleteUser('uuid-7')).rejects.toMatchObject({ code: 404 })
 
@@ -1922,35 +1640,27 @@ describe('Users tests', () => {
     it('deleteUser aborts and calls nothing else when Dex provisioning fails', async () => {
       mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-4', email: 'todelete-fail@example.com' })])
       mockDeleteDexPassword.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.deleteUser('uuid-4')).rejects.toThrow()
 
       expect(otomi.git.removeFile).not.toHaveBeenCalled()
     })
 
-    it('logout calls Dex TerminateSessionsByUser with the decoded raw Dex user id when AUTH_PROVIDER is dex', async () => {
+    it('logout calls Dex TerminateSessionsByUser with the decoded raw Dex user id', async () => {
       // Dex's `sub` claim is base64(protobuf) of { user_id: 'session-user', conn_id: 'local' }.
       const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await otomi.logout(dexUser)
 
       expect(mockTerminateSessionsByUser).toHaveBeenCalledWith('session-user')
     })
 
-    it('logout does not call Dex when AUTH_PROVIDER is keycloak', async () => {
-      const otomi = await getTestStack('keycloak')
-
-      await otomi.logout(sessionUser)
-
-      expect(mockTerminateSessionsByUser).not.toHaveBeenCalled()
-    })
-
     it('logout resolves even when Dex TerminateSessionsByUser fails', async () => {
       const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
       mockTerminateSessionsByUser.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.logout(dexUser)).resolves.toBeUndefined()
       expect(mockTerminateSessionsByUser).toHaveBeenCalledWith('session-user')
@@ -1959,7 +1669,7 @@ describe('Users tests', () => {
     it('resetOwnPassword updates the password, revokes existing Dex sessions, and leaves groups untouched when the current password verifies', async () => {
       // Dex's `sub` claim is base64(protobuf) of { user_id: 'session-user', conn_id: 'local' }.
       const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await otomi.resetOwnPassword(dexUser, 'correct-current-pw', 'brand-new-password')
 
@@ -1972,7 +1682,7 @@ describe('Users tests', () => {
 
     it('resetOwnPassword revokes sessions before writing the new hash, so a failed update never leaves the old password replaced with sessions still alive', async () => {
       const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
       const callOrder: string[] = []
       mockTerminateSessionsByUser.mockImplementationOnce(async () => {
         callOrder.push('terminate')
@@ -1990,7 +1700,7 @@ describe('Users tests', () => {
     it('resetOwnPassword leaves the password unchanged when session revocation fails, so a retry with the same current password is safe', async () => {
       const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
       mockTerminateSessionsByUser.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.resetOwnPassword(dexUser, 'correct-current-pw', 'brand-new-password')).rejects.toThrow()
 
@@ -1999,7 +1709,7 @@ describe('Users tests', () => {
 
     it('resetOwnPassword rejects with 401 and applies no change when the current password is wrong', async () => {
       mockVerifyDexPassword.mockResolvedValueOnce(false)
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.resetOwnPassword(sessionUser, 'wrong-pw', 'brand-new-password')).rejects.toMatchObject({
         code: 400,
@@ -2009,7 +1719,7 @@ describe('Users tests', () => {
     })
 
     it('resetOwnPassword rejects a new password identical to the current one, before verifying it or touching Dex', async () => {
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.resetOwnPassword(sessionUser, 'same-password', 'same-password')).rejects.toThrow()
 
@@ -2019,7 +1729,7 @@ describe('Users tests', () => {
     })
 
     it('resetOwnPassword rejects a new password shorter than 8 characters before verifying the current one', async () => {
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.resetOwnPassword(sessionUser, 'correct-current-pw', 'short')).rejects.toThrow()
 
@@ -2028,24 +1738,15 @@ describe('Users tests', () => {
     })
 
     it('resetOwnPassword rejects a new password over 72 bytes before verifying the current one', async () => {
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.resetOwnPassword(sessionUser, 'correct-current-pw', 'a'.repeat(73))).rejects.toThrow()
 
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
     })
 
-    it('resetOwnPassword rejects when AUTH_PROVIDER is keycloak', async () => {
-      const otomi = await getTestStack('keycloak')
-
-      await expect(otomi.resetOwnPassword(sessionUser, 'current-pw', 'brand-new-password')).rejects.toThrow()
-
-      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
     it('resetOwnPassword rejects for the default platform admin, whose password is a Dex staticPassword, not a storage record', async () => {
-      const otomi = await getTestStack('dex')
+      const otomi = await getTestStack()
 
       await expect(otomi.resetOwnPassword(platformAdminSession, 'current-pw', 'brand-new-password')).rejects.toThrow()
 

@@ -88,14 +88,6 @@ User:
       $ref: 'definitions.yaml#/email'
       title: Email
       description: A unique email address.
-    firstName:
-      type: string
-      title: First Name
-      description: The first name of the user.
-    lastName:
-      type: string
-      title: Last Name
-      description: The last name of the user.
     isPlatformAdmin:
       type: boolean
       description: Select to assign the user the platform-admin role.
@@ -113,7 +105,7 @@ User:
       type: string
       minLength: 8
       maxLength: 32
-      description: The initial password of the user. With Dex as issuer, an admin may set this on create; otherwise one is generated.
+      description: The initial password of the user. An admin may set it on create; otherwise one is generated.
   required:
     - email
   type: object

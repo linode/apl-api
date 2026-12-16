@@ -22,10 +22,9 @@ export function getUser(user: JWT, otomi: OtomiStack): SessionUser {
     isTeamAdmin: false,
     authz: {},
   }
-  // keycloak does not (yet) give roles, so
-  // for now we map correct group names to roles
+  // Dex gives groups, not roles, so map group names to roles
   user?.groups?.forEach((group) => {
-    // Dex-only placeholder for "no groups" (see DEX_NO_GROUPS_SENTINEL) - carries no role or team.
+    // Dex placeholder for "no groups" (see DEX_NO_GROUPS_SENTINEL) - carries no role or team.
     if (group === DEX_NO_GROUPS_SENTINEL) return
     if (['platform-admin', 'all-teams-admin'].includes(group)) {
       if (!sessionUser.roles.includes('platformAdmin')) {
