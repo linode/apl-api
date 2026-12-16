@@ -2,7 +2,6 @@ import { AlreadyExists, NotExistError, ValidationError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
 import { AplNetpolRequest, AplNetpolResponse, AplTeamObject, SessionUser } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
-import { WorktreeWriter } from 'src/values/worktree'
 import { TeamResources } from './team-resources'
 
 const user = { email: 'editor@test' } as SessionUser
