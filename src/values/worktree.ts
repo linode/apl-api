@@ -1,4 +1,5 @@
-import { join } from 'path'
+import { readdir } from 'fs/promises'
+import { join, relative } from 'path'
 import { getResourceFilePath } from 'src/fileStore/file-map'
 import { getWorktreeRepo, Git } from 'src/git'
 import { AplKind, AplTeamObject } from 'src/otomi-models'
@@ -8,7 +9,10 @@ import { v4 as uuidv4 } from 'uuid'
 export const GIT_WORKTREES_PATH = '/tmp/otomi/values'
 
 /** What a resource may do in a write; git and change tracking stay with ValuesRepository. */
-export type WorktreeWriter = Pick<Worktree, 'write' | 'delete' | 'writeText' | 'createEmptyFile' | 'deleteFile'>
+export type WorktreeWriter = Pick<
+  Worktree,
+  'write' | 'delete' | 'writeText' | 'createEmptyFile' | 'deleteFile' | 'deleteDir'
+>
 
 /** A temporary checkout of the Values Repository. Collects the files of one change. */
 export class Worktree {
@@ -49,5 +53,14 @@ export class Worktree {
   async deleteFile(filePath: string): Promise<void> {
     await this.git.removeFile(filePath)
     this.changes.set(filePath, undefined)
+  }
+
+  /** Root's FileStore drops every file in the folder. */
+  async deleteDir(dir: string): Promise<void> {
+    const entries = await readdir(join(this.git.path, dir), { recursive: true, withFileTypes: true })
+    await this.git.removeDir(dir)
+    for (const entry of entries.filter((e) => e.isFile())) {
+      this.changes.set(relative(this.git.path, join(entry.parentPath, entry.name)), undefined)
+    }
   }
 }

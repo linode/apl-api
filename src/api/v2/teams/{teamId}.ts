@@ -2,6 +2,7 @@ import Debug from 'debug'
 import { Response } from 'express'
 import { ensureStatus } from 'src/api/response-utils'
 import { AplTeamSettingsRequest, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams')
 
@@ -12,8 +13,7 @@ const debug = Debug('otomi:api:v2:teams')
 export const getAplTeam = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId } = req.params
   debug(`getTeam(${teamId})`)
-  const data = req.otomi.getAplTeam(teamId)
-  res.json(ensureStatus(data))
+  res.json(ensureStatus(resources(req).teams.get(teamId)))
 }
 
 /**
@@ -23,7 +23,7 @@ export const getAplTeam = (req: OpenApiRequestExt, res: Response): void => {
 export const editAplTeam = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug(`editTeam(${teamId})`)
-  const data = await req.otomi.editAplTeam(teamId, req.body as AplTeamSettingsRequest)
+  const data = await resources(req).teams.replace(req.user.email, teamId, req.body as AplTeamSettingsRequest)
   res.json(ensureStatus(data))
 }
 
@@ -34,7 +34,7 @@ export const editAplTeam = async (req: OpenApiRequestExt, res: Response): Promis
 export const patchAplTeam = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug(`editTeam(${teamId}, patch)`)
-  const data = await req.otomi.editAplTeam(teamId, req.body as AplTeamSettingsRequest, true)
+  const data = await resources(req).teams.patch(req.user.email, teamId, req.body as AplTeamSettingsRequest)
   res.json(ensureStatus(data))
 }
 
@@ -45,6 +45,6 @@ export const patchAplTeam = async (req: OpenApiRequestExt, res: Response): Promi
 export const deleteAplTeam = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug(`deleteTeam(${teamId})`)
-  await req.otomi.deleteAplTeam(teamId)
+  await resources(req).teams.delete(req.user.email, teamId)
   res.status(200).end()
 }

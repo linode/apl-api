@@ -79,7 +79,6 @@ describe('API authz tests', () => {
     _otomiStack.fileStore = new FileStore()
     otomiStack = _otomiStack as jest.Mocked<OtomiStack>
 
-    otomiStack.saveTeam = jest.fn().mockResolvedValue(undefined)
     otomiStack.doDeleteDeployment = jest.fn().mockImplementation(() => Promise.resolve())
     otomiStack.doDeployment = jest.fn().mockImplementation(() => Promise.resolve())
     otomiStack.fileStore.set('env/teams/team1/settings.yaml', {

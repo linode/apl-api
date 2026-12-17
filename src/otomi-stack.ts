@@ -50,7 +50,6 @@ import {
   AplRecord,
   AplServiceResponse,
   AplTeamObject,
-  AplTeamSettingsRequest,
   AplTeamSettingsResponse,
   AplWorkloadResponse,
   App,
@@ -997,28 +996,6 @@ export default class OtomiStack {
     return this.fileStore.getTeamIds()
   }
 
-  getAplTeams(): AplTeamSettingsResponse[] {
-    const teams: AplTeamSettingsResponse[] = []
-    const teamIds = this.fileStore.getTeamIds()
-
-    for (const teamId of teamIds) {
-      if (teamId === 'admin') continue
-      const settingsFiles = this.fileStore.getTeamResourcesByKindAndTeamId('AplTeamSettingSet', teamId)
-      for (const [, content] of settingsFiles) {
-        if (content) {
-          // Return full v2 object with password removed
-          const team = { ...content }
-          if (team.spec) {
-            team.spec = { ...team.spec, password: undefined }
-          }
-          teams.push(team as AplTeamSettingsResponse)
-        }
-      }
-    }
-
-    return teams
-  }
-
   getTeamSelfServiceFlags(id: string): TeamSelfService {
     const data = this.getAplTeam(id)
     return data.spec.selfService
@@ -1039,49 +1016,6 @@ export default class OtomiStack {
     }
     unset(settingsResponse, 'spec.password') // Remove password from the response
     return settingsResponse
-  }
-
-  async createAplTeam(data: AplTeamSettingsRequest): Promise<AplTeamSettingsResponse> {
-    const teamName = data.metadata.name
-    if (teamName.length < 3) throw new ValidationError('Team name must be at least 3 characters long')
-    if (teamName.length > 9) throw new ValidationError('Team name must not exceed 9 characters')
-
-    const teamObject = toTeamObject(teamName, data)
-    const team = await this.saveTeam(teamObject)
-    await this.doDeployment(team)
-    return team.content as AplTeamSettingsResponse
-  }
-
-  async editAplTeam(
-    name: string,
-    data: AplTeamSettingsRequest | DeepPartial<AplTeamSettingsRequest>,
-    patch = false,
-  ): Promise<AplTeamSettingsResponse> {
-    const currentTeam = this.getAplTeam(name)
-
-    const updatedSpec = patch ? merge(cloneDeep(currentTeam.spec), data.spec) : { ...currentTeam.spec, ...data.spec }
-
-    const teamObject = buildTeamObject(currentTeam, updatedSpec)
-    const team = await this.saveTeam(teamObject)
-    await this.doDeployment(team)
-    return team.content as AplTeamSettingsResponse
-  }
-
-  async deleteAplTeam(id: string): Promise<void> {
-    await this.removeTeamFromDexUsers(id)
-    const filePaths = await this.deleteTeamObjects(id)
-    await this.doDeleteDeployment(filePaths)
-  }
-
-  // Runs before the team is deleted so a Dex failure aborts the delete and a retry is safe.
-  private async removeTeamFromDexUsers(teamId: string): Promise<void> {
-    const teamGroup = `team-${teamId}`
-    await withDexGroupLock(async () => {
-      const members = (await listDexPasswords()).filter((p) => p.groups.includes(teamGroup))
-      for (const member of members) {
-        await updateDexPassword({ email: member.email, newGroups: member.groups.filter((g) => g !== teamGroup) })
-      }
-    })
   }
 
   async saveTeamConfigItem(aplTeamObject: AplTeamObject): Promise<AplRecord> {
@@ -2528,31 +2462,6 @@ export default class OtomiStack {
         await this.git.writeFile(filePath, aplPlatformObject)
       }
     }
-  }
-
-  async saveTeam(aplTeamObject: AplTeamObject): Promise<AplRecord> {
-    const teamId = aplTeamObject.metadata.labels['apl.io/teamId']
-    debug(`Saving team ${teamId}`)
-
-    const filePath = this.fileStore.setTeamResource(aplTeamObject)
-    await this.git.writeFile(filePath, aplTeamObject)
-
-    return { filePath, content: aplTeamObject }
-  }
-
-  async deleteTeamObjects(name: string): Promise<string[]> {
-    // Delete all files for this team from file store
-    const teamPrefix = `env/teams/${name}/`
-    const filePaths: string[] = []
-    for (const key of this.fileStore.keys()) {
-      if (key.startsWith(teamPrefix)) {
-        this.fileStore.delete(key)
-        filePaths.push(key)
-      }
-    }
-    const teamDir = `env/teams/${name}`
-    await this.git.removeDir(teamDir)
-    return filePaths
   }
 
   async transformService(service: AplServiceResponse): Promise<Record<string, any>> {
