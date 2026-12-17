@@ -28,6 +28,66 @@ Handlers call `req.otomi.<method>()` and never know which one they got. The laye
 
 Terms (Values Repository, Root, Worktree, Team Resource, Service) follow the apl-api glossary.
 
+### Components
+
+Each layer only calls the layer below it. The dashed path is the legacy one that shrinks with each migration step.
+
+```mermaid
+flowchart TB
+    client(["Console / API client"])
+
+    subgraph http["HTTP — src/app.ts, src/middleware"]
+        mw["JWT → OpenAPI validation + authz (x-acl) → lock check"]
+        session["Session middleware<br/>(skipped for migratedPaths)"]
+    end
+
+    subgraph handlers["Handlers — src/api/v2"]
+        h["One function per operationId<br/>params in, res.json out"]
+    end
+
+    subgraph resources["Resources — src/resources"]
+        tr["TeamResources<br/>list · get · create · replace · patch · delete · exists check"]
+        rules["Rules per resource<br/>netpolRules · serviceRules · buildRules(isAppEnabled)"]
+        assert["assert.ts<br/>shared request checks"]
+    end
+
+    subgraph values["Values — src/values"]
+        vr["ValuesRepository<br/>reads · commitAndPush · isAppEnabled"]
+        wt["Worktree<br/>(WorktreeWriter: write · delete)"]
+        root["Root interface<br/>(implemented by OtomiStack until step 5)"]
+    end
+
+    subgraph storage["Storage"]
+        fs[("Root FileStore<br/>in memory")]
+        git["Git — src/git.ts"]
+    end
+
+    remote[("Values repository<br/>git-server")]
+    legacy["OtomiStack session stack<br/>(v1, alpha, not yet migrated v2)"]
+
+    client --> mw --> session --> h
+    h -->|"resources(req)"| tr
+    tr --> rules --> assert
+    tr -->|reads| vr
+    tr -->|"commitAndPush(editor, callback)"| vr
+    vr --> wt
+    vr --> root
+    root --> fs
+    root --> git
+    wt --> git
+    git --> remote
+    session -.->|"req.otomi"| legacy
+    legacy -.-> git
+```
+
+| Layer     | Folder                         | Knows about                                    | Does not know about                  |
+| --------- | ------------------------------ | ---------------------------------------------- | ------------------------------------ |
+| HTTP      | `src/app.ts`, `src/middleware` | Express, JWT, authz, the API lock              | Resources, git                       |
+| Handlers  | `src/api/v2`                   | `req`/`res`, `resources(req)`                  | Rules, FileStore, git                |
+| Resources | `src/resources`                | Business rules, `ValuesRepository`, the editor | HTTP, `SessionUser`, file paths, git |
+| Values    | `src/values`                   | Root, Worktree, file paths, commit and push    | Business rules                       |
+| Storage   | `src/fileStore`, `src/git.ts`  | YAML files, git commands                       | Everything above                     |
+
 ### A write request, today
 
 ```mermaid
@@ -175,7 +235,7 @@ How `writeNew` runs the workload rules and the exists check is settled in the wo
 One resource per PR. `OtomiStack` shrinks with each step and is deleted at the end.
 
 1. **Netpols.** `ValuesRepository`, `Worktree` and the `Root` interface in `src/values/`, `TeamResources` and `createResources` in `src/resources/`, `app.locals.resources` and the netpol handlers. Netpols are the simplest case and already covered by `api-v2.authz.test.ts`.
-2. **The other v2 Team Resources**, one PR each.
+2. **The other v2 Team Resources**, as stacked PRs: policies, builds and services together (only rules), then code repos, workloads and sealed secrets one PR each.
 3. **Teams, users and settings.** These have Dex calls or their own storage.
 4. **All v2 migrated.** v1 and alpha still write through a session `OtomiStack` (settings edits, agents, knowledge bases). The migrated-path list turns around into the shorter list of routes that still need a session.
 5. **When the last session writer is migrated or removed.** Root becomes its own class in `src/values/root.ts`, implementing the `Root` interface. It takes over from `OtomiStack`: `initGit`, `refreshGitClient`, `loadValues`, `requestSync`, `syncWithGit`, `pullLatest`, `reloadAfterPublish`, `locked`/`setLocked`/`unlockApi`, and `checkAgainstGit` from `app.ts`. `initApp` builds Root and passes it into `ValuesRepository`. The session middleware is reduced to the lock check and `OtomiStack` is deleted.

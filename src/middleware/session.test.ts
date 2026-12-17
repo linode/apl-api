@@ -397,16 +397,20 @@ describe('session middleware', () => {
       return next
     }
 
-    it.each(['/v2/teams/demo/netpols', '/v2/teams/demo/netpols/web', '/v2/teams/demo/NETPOLS'])(
-      'does not create a session for %s',
-      async (path) => {
-        const next = await runOn(path)
+    it.each([
+      '/v2/teams/demo/netpols',
+      '/v2/teams/demo/netpols/web',
+      '/v2/teams/demo/NETPOLS',
+      '/v2/teams/demo/services/web',
+      '/v2/teams/demo/builds/app',
+      '/v2/teams/demo/policies/allowed-image-repositories',
+    ])('does not create a session for %s', async (path) => {
+      const next = await runOn(path)
 
-        expect(mockUuidv4).not.toHaveBeenCalled()
-        expect(mockSessionInitGitWorktree).not.toHaveBeenCalled()
-        expect(next).toHaveBeenCalledTimes(1)
-      },
-    )
+      expect(mockUuidv4).not.toHaveBeenCalled()
+      expect(mockSessionInitGitWorktree).not.toHaveBeenCalled()
+      expect(next).toHaveBeenCalledTimes(1)
+    })
 
     it('still creates a session for a path that only starts the same', async () => {
       await runOn('/v2/teams/demo/netpolsx')
