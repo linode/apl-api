@@ -25,6 +25,10 @@ export class ValuesRepository {
     return Array.from(this.root.fileStore.getAllTeamResourcesByKind(kind).values())
   }
 
+  getTeamIds(): string[] {
+    return this.root.fileStore.getTeamIds()
+  }
+
   isAppEnabled(name: string): boolean {
     return Boolean(this.root.fileStore.get(getResourceFilePath('AplApp', name))?.spec?.enabled)
   }
