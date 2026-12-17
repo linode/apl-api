@@ -1,6 +1,7 @@
 import { Request } from 'express'
 import { AplNetpolRequest, AplNetpolResponse } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
+import { netpolRules } from './netpols'
 import { TeamResources } from './team-resources'
 
 export interface Resources {
@@ -9,7 +10,7 @@ export interface Resources {
 
 export function createResources(values: ValuesRepository): Resources {
   return {
-    netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', { minNameLength: 2 }),
+    netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
   }
 }
 

@@ -23,7 +23,7 @@ Handlers call `req.otomi.<method>()` and never know which one they got. The laye
 1. **`ValuesRepository`** is the one object per pod for the values. Reads come from Root's FileStore. Writes go through `commitAndPush`.
 2. **`commitAndPush(editor, write)`** creates a **Worktree**, runs the callback, commits and pushes. After a successful push it updates Root's FileStore. It always removes the worktree. The callback only gets a `WorktreeWriter` (the write methods), so a resource can't reach the Git client or the change list and leave Root's FileStore stale.
 3. **Resources** hold the business rules, one per resource type. Their names are plural: `netpols`, `builds`, `aplServices`.
-4. **`TeamResources`** holds the steps every Team Resource repeats. Resources use it by composition, not by inheritance.
+4. **`TeamResources`** holds the steps every Team Resource repeats. A resource's own business rules are passed in as a `TeamResourceRules` object. Composition, not inheritance.
 5. **`app.locals.resources`** is built once in `initApp`. Handlers reach it through `resources(req)`.
 
 Terms (Values Repository, Root, Worktree, Team Resource, Service) follow the apl-api glossary.
@@ -72,11 +72,12 @@ sequenceDiagram
     C->>M: POST /v2/teams/demo/netpols
     M->>M: locked? → 503
     M->>H: next()
-    H->>N: resources(req).netpols.create(user, teamId, body)
-    N->>V: commitAndPush(user.email, write)
+    H->>N: resources(req).netpols.create(req.user.email, teamId, body)
+    N->>V: commitAndPush(editor, write)
     V->>W: create from Git.latestSha
     V->>N: callback
-    N->>V: validate, exists check (Root FileStore)
+    N->>N: netpolRules.checkNew
+    N->>V: exists check (Root FileStore)
     N->>N: toTeamObject
     N->>W: write(netpol)
     W->>W: commit
@@ -99,35 +100,47 @@ What changes:
 `POST /v2/teams/demo/builds`:
 
 ```text
-handler    resources(req).builds.create(user, 'demo', req.body)
-builds     values.commitAndPush(user.email, (worktree) => this.write(worktree, this.newBuild('demo', req.body)))
+handler    resources(req).builds.create(req.user.email, 'demo', req.body)
+builds     values.commitAndPush(editor, (worktree) => this.write(worktree, this.newResource('demo', req.body)))
 values     worktree created → callback:
-builds       checks: Tekton and Harbor enabled, name valid, name not taken   (reads from Root)
+builds       buildRules.checkNew: Tekton and Harbor enabled, names valid
+             name not taken                                                  (reads from Root)
              build = toTeamObject('demo', body)                             (domain)
              worktree.write(build)
 values     commit + push → Root FileStore updated → worktree removed
 handler    res.json(build)
 ```
 
-A resource without extra rules is just a configured `TeamResources`:
+Each resource passes its own business rules to a `TeamResources`, in its own file:
 
 ```ts
-netpols: new TeamResources<AplNetpolRequest, AplNetpolResponse>(values, 'AplTeamNetworkControl', 'Network policy', {
-  minNameLength: 2,
-})
-```
-
-`TeamResources` only holds what every Team Resource does: list, get, the exists check, create, edit, delete. A rule only some resources have, like a minimum name length, is an option of that resource (`{ minNameLength: 2 }`) or lives in its wrapper. Each migration shows what really repeats before `TeamResources` grows.
-
-A resource with extra rules wraps one, and calls the building blocks itself when it writes more than one file:
-
-```ts
-async create(user: SessionUser, teamId: string, request: AplWorkloadRequest) {
-  return this.values.commitAndPush(user.email, (worktree) => this.writeNew(worktree, teamId, request))
+// src/resources/services.ts
+export const serviceRules: TeamResourceRules<AplServiceRequest> = {
+  checkNew(service) {
+    assertServiceNameNotReserved(service.metadata.name)
+    assertMinLength('Service name', service.metadata.name, 2)
+    assertMinLength('Secret name', service.spec.cname?.tlsSecretName, 2)
+  },
+  checkChange(name) {
+    assertServiceNameNotReserved(name)
+  },
 }
 
-private async writeNew(worktree: Worktree, teamId: string, request: AplWorkloadRequest) {
-  this.workloads.assertNew(teamId, request.metadata.name)
+// src/resources/index.ts
+services: new TeamResources(values, 'AplTeamService', 'Service', serviceRules),
+policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
+```
+
+`TeamResources` holds what every Team Resource does: list, get, create, replace, patch, delete and the exists check. It runs `checkNew` before the exists check on a create, and `checkChange` on a replace or patch, both inside the callback. A rule only rejects a write; what gets written stays with `TeamResources`. A rule that reads platform settings gets that read passed in (`buildRules(isAppEnabled)`), so it can be tested without a repository.
+
+A resource that writes more than one file, like workloads, gets its own class that holds a `TeamResources` for the shared steps and writes the extra files in its own callback:
+
+```ts
+async create(editor: string, teamId: string, request: AplWorkloadRequest) {
+  return this.values.commitAndPush(editor, (worktree) => this.writeNew(worktree, teamId, request))
+}
+
+private async writeNew(worktree: WorktreeWriter, teamId: string, request: AplWorkloadRequest) {
   const { name } = request.metadata
   const workload = toTeamObject(teamId, { ...request, spec: omit(request.spec, 'values') })
   await worktree.write(workload)
@@ -137,23 +150,25 @@ private async writeNew(worktree: Worktree, teamId: string, request: AplWorkloadR
 }
 ```
 
+How `writeNew` runs the workload rules and the exists check is settled in the workloads PR.
+
 ### Decisions
 
-| Topic                       | Decision                                                                                                                                                              | Instead of                                                                          | Why                                                                                                                                                                                                                                                                           |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Who opens a write           | The resource method, and only when it writes to git. One use case is one commit                                                                                       | The session middleware, for every write method                                      | Writes that don't touch git, like Dex users, no longer get a worktree. One commit per use case is what the operator sees today                                                                                                                                                |
-| Shape of a write            | `values.commitAndPush(editor, (worktree) => ...)`                                                                                                                     | A `UnitOfWork` class; opening and closing a worktree by hand                        | The name says what happens. Cleanup can't be forgotten, which is the leak we fixed in ADR 0003                                                                                                                                                                                |
-| Root's FileStore            | Only `ValuesRepository` writes it: after a successful push, with the objects the callback wrote                                                                       | Every publish method calling `rootStack.fileStore.set` with its own list of records | One place. A record can't be left out of the list anymore                                                                                                                                                                                                                     |
-| Dex and Kubernetes calls    | In the resource, outside the callback, in today's order                                                                                                               | Inside the callback                                                                 | The worktree stays open only for git. No behaviour change during the refactor                                                                                                                                                                                                 |
-| Nesting                     | One callback per use case. A nested `commitAndPush` is not supported: it would make a second commit                                                                   | Joining the open worktree                                                           | No use case needs it today. Detecting it would need request context (`AsyncLocalStorage`), which we turned down                                                                                                                                                               |
-| Checks before a write       | Inside the callback, after the worktree exists. The callback is a named method, so `create` reads as one line                                                         | Before `commitAndPush`                                                              | The check and the worktree's base then see the same pushes. Checked earlier, a write that lands in between is in the base, so git sees an update and silently overwrites it. Checked after, it is either seen (409/404) or conflicts on rebase (409). Git itself is unchanged |
-| Files that aren't resources | `worktree.writeText(path, text)` is recorded and lands in Root's FileStore. `worktree.createEmptyFile(path)` is git only, like the managed workload values file today | Callers writing through `worktree.git`                                              | Every write goes through the Worktree, so the FileStore update stays in one place. The method name says whether Root's FileStore gets the file                                                                                                                                |
-| Reads inside a write        | Always from Root. The Worktree only writes                                                                                                                            | An overlay that reads its own writes; today's full FileStore copy per session       | No use case reads back what it wrote in the same request                                                                                                                                                                                                                      |
-| Wiring                      | Built once in `initApp`, kept in `app.locals.resources`                                                                                                               | A DI container (tsyringe); module singletons                                        | Handlers are plain functions loaded per `operationId`, so a container would only be a service locator. Decorator metadata doesn't work under `tsx`. `app.locals` already holds `authz`, and tests pass fakes to `initApp`                                                     |
-| The user                    | Passed explicitly as the first parameter of every write                                                                                                               | `AsyncLocalStorage`; a resource instance per request                                | Visible in every signature and easy to test. `editUser(id, data, sessionUser)` already works this way                                                                                                                                                                         |
-| Split                       | One resource per resource type, v2 only                                                                                                                               | One per handler file; a few large domain groups                                     | Matches the resource kinds in the FileStore and the OpenAPI specs                                                                                                                                                                                                             |
-| Shared steps                | `TeamResources` by composition                                                                                                                                        | An abstract base class with hooks                                                   | Each method shows what it does in a few lines. No hidden hooks, no empty subclasses                                                                                                                                                                                           |
-| Names                       | Plural, no suffix: `builds`, `aplServices`, `resources(req)`                                                                                                          | `BuildService`, `AplServiceService`                                                 | "Service" is an APL resource. It keeps that one meaning                                                                                                                                                                                                                       |
+| Topic                       | Decision                                                                                                                                                              | Instead of                                                                                | Why                                                                                                                                                                                                                                                                           |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who opens a write           | The resource method, and only when it writes to git. One use case is one commit                                                                                       | The session middleware, for every write method                                            | Writes that don't touch git, like Dex users, no longer get a worktree. One commit per use case is what the operator sees today                                                                                                                                                |
+| Shape of a write            | `values.commitAndPush(editor, (worktree) => ...)`                                                                                                                     | A `UnitOfWork` class; opening and closing a worktree by hand                              | The name says what happens. Cleanup can't be forgotten, which is the leak we fixed in ADR 0003                                                                                                                                                                                |
+| Root's FileStore            | Only `ValuesRepository` writes it: after a successful push, with the objects the callback wrote                                                                       | Every publish method calling `rootStack.fileStore.set` with its own list of records       | One place. A record can't be left out of the list anymore                                                                                                                                                                                                                     |
+| Dex and Kubernetes calls    | In the resource, outside the callback, in today's order                                                                                                               | Inside the callback                                                                       | The worktree stays open only for git. No behaviour change during the refactor                                                                                                                                                                                                 |
+| Nesting                     | One callback per use case. A nested `commitAndPush` is not supported: it would make a second commit                                                                   | Joining the open worktree                                                                 | No use case needs it today. Detecting it would need request context (`AsyncLocalStorage`), which we turned down                                                                                                                                                               |
+| Checks before a write       | Inside the callback, after the worktree exists. The callback is a named method, so `create` reads as one line                                                         | Before `commitAndPush`                                                                    | The check and the worktree's base then see the same pushes. Checked earlier, a write that lands in between is in the base, so git sees an update and silently overwrites it. Checked after, it is either seen (409/404) or conflicts on rebase (409). Git itself is unchanged |
+| Files that aren't resources | `worktree.writeText(path, text)` is recorded and lands in Root's FileStore. `worktree.createEmptyFile(path)` is git only, like the managed workload values file today | Callers writing through `worktree.git`                                                    | Every write goes through the Worktree, so the FileStore update stays in one place. The method name says whether Root's FileStore gets the file                                                                                                                                |
+| Reads inside a write        | Always from Root. The Worktree only writes                                                                                                                            | An overlay that reads its own writes; today's full FileStore copy per session             | No use case reads back what it wrote in the same request                                                                                                                                                                                                                      |
+| Wiring                      | Built once in `initApp`, kept in `app.locals.resources`                                                                                                               | A DI container (tsyringe); module singletons                                              | Handlers are plain functions loaded per `operationId`, so a container would only be a service locator. Decorator metadata doesn't work under `tsx`. `app.locals` already holds `authz`, and tests pass fakes to `initApp`                                                     |
+| The editor                  | The user's email, passed explicitly as the first parameter of every write. The handler reads it from `req.user`                                                       | `AsyncLocalStorage`; a resource instance per request; the whole `SessionUser`             | Visible in every signature and easy to test. Resources don't depend on the auth model, only on who made the change                                                                                                                                                            |
+| Split                       | One resource per resource type, v2 only                                                                                                                               | One per handler file; a few large domain groups                                           | Matches the resource kinds in the FileStore and the OpenAPI specs                                                                                                                                                                                                             |
+| Shared steps and rules      | `TeamResources` with a `TeamResourceRules` object per resource (`checkNew`, `checkChange`)                                                                            | An abstract base class with hooks; options like `minNameLength`; a list of rule functions | A resource's rules read top to bottom in one file. `TeamResources` stays closed: no subclass can change the commit flow. A list of functions needs rule types and a runner, and hides what each rule does                                                                     |
+| Names                       | Plural, no suffix: `builds`, `aplServices`, `resources(req)`                                                                                                          | `BuildService`, `AplServiceService`                                                       | "Service" is an APL resource. It keeps that one meaning                                                                                                                                                                                                                       |
 
 ## Migration
 
@@ -190,8 +205,8 @@ Tests move with the resource. They aren't kept twice:
 
 - Root only learns about commits made outside the API (the operator, someone pushing to git) at the next periodic sync. A push that rebases onto such a commit updates Root with its own objects only, so until that sync a create can pass the exists check and overwrite a resource that is already in git. This already happens on `main` (`doDeployment` updates Root the same way); this ADR does not change it. Requesting a sync after a push that rebased onto foreign commits would shorten the window, but changes `src/git.ts` and is left for a separate decision.
 - A write that fails in Dex after git, or in git after Dex, leaves the two out of step, as it does today. Fixing the order is a separate decision.
-- Each write needs the user passed in. A forgotten user is a type error, not a commit without an author.
-- A resource with extra rules delegates the methods it doesn't change to its `TeamResources`. A few one-liners, accepted for readability.
+- Each write needs the editor passed in. A forgotten editor is a type error, not a commit without an author.
+- A resource that writes more than one file delegates the methods it doesn't change to its `TeamResources`. A few one-liners, accepted for readability.
 - A callback must `await` every write. A write that isn't awaited can land after the commit and be lost. `@typescript-eslint/no-floating-promises` would catch this, but it's turned off in `eslint.config.mjs`. Turn it on for the new folders at least.
 - Until step 5, the API has two write paths, and a path pattern list in the session middleware that must match the routes.
 - v1 and alpha handlers keep using `OtomiStack` and a session until they get their own decision. `OtomiStack` is only deleted once no route writes through it.

@@ -1,7 +1,7 @@
 import { join } from 'path'
 import { getResourceFilePath } from 'src/fileStore/file-map'
 import { getWorktreeRepo, Git } from 'src/git'
-import { AplTeamObject } from 'src/otomi-models'
+import { AplKind, AplTeamObject } from 'src/otomi-models'
 import { v4 as uuidv4 } from 'uuid'
 
 /** Root's checkout lives here too: clearing it on a git config change makes Root clone again. */
@@ -31,7 +31,8 @@ export class Worktree {
     this.changes.set(filePath, resource)
   }
 
-  async delete(filePath: string): Promise<void> {
+  async delete(kind: AplKind, teamId: string, name: string): Promise<void> {
+    const filePath = getResourceFilePath(kind, name, teamId)
     await this.git.removeFile(filePath)
     this.changes.set(filePath, undefined)
   }
