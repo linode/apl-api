@@ -3,6 +3,7 @@ import { Response } from 'express'
 import { assertNamespaceAccess } from 'src/api/namespace-access'
 import { ensureStatus } from 'src/api/response-utils'
 import { DeepPartial, OpenApiRequestExt, SealedSecretManifestRequest } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:sealedsecrets')
 
@@ -14,7 +15,7 @@ export const getAplNamespaceSealedSecret = async (req: OpenApiRequestExt, res: R
   const { namespace, sealedSecretName } = req.params
   assertNamespaceAccess(namespace, req.user)
   debug(`getSealedSecret(${sealedSecretName}) for namespace(${namespace})`)
-  const data = await req.otomi.getAplNamespaceSealedSecret(namespace, sealedSecretName)
+  const data = resources(req).namespaceSealedSecrets.get(namespace, sealedSecretName)
   res.json(ensureStatus(data))
 }
 
@@ -26,7 +27,8 @@ export const editAplNamespaceSealedSecret = async (req: OpenApiRequestExt, res: 
   const { namespace, sealedSecretName } = req.params
   assertNamespaceAccess(namespace, req.user)
   debug(`editSealedSecret(${sealedSecretName}) for namespace(${namespace})`)
-  const data = await req.otomi.editAplNamespaceSealedSecret(
+  const data = await resources(req).namespaceSealedSecrets.replace(
+    req.user.email,
     namespace,
     sealedSecretName,
     req.body as SealedSecretManifestRequest,
@@ -42,11 +44,11 @@ export const patchAplNamespaceSealedSecret = async (req: OpenApiRequestExt, res:
   const { namespace, sealedSecretName } = req.params
   assertNamespaceAccess(namespace, req.user)
   debug(`editSealedSecret(${sealedSecretName} for namespace(${namespace}), patch)`)
-  const data = await req.otomi.editAplNamespaceSealedSecret(
+  const data = await resources(req).namespaceSealedSecrets.patch(
+    req.user.email,
     namespace,
     sealedSecretName,
     req.body as DeepPartial<SealedSecretManifestRequest>,
-    true,
   )
   res.json(ensureStatus(data))
 }
@@ -59,6 +61,6 @@ export const deleteAplNamespaceSealedSecret = async (req: OpenApiRequestExt, res
   const { namespace, sealedSecretName } = req.params
   assertNamespaceAccess(namespace, req.user)
   debug(`deleteSealedSecret(${sealedSecretName}) for namespace(${namespace})`)
-  await req.otomi.deleteAplNamespaceSealedSecret(namespace, sealedSecretName)
+  await resources(req).namespaceSealedSecrets.delete(req.user.email, namespace, sealedSecretName)
   res.status(200).end()
 }
