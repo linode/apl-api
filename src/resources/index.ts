@@ -22,6 +22,7 @@ import { netpolRules } from './netpols'
 import { SealedSecrets } from './sealedsecrets'
 import { serviceRules } from './services'
 import { TeamResource, TeamResources } from './team-resources'
+import { Teams } from './teams'
 import { Workloads } from './workloads'
 
 export interface Resources {
@@ -31,6 +32,7 @@ export interface Resources {
   netpols: TeamResource<AplNetpolRequest, AplNetpolResponse>
   policies: TeamResource<AplPolicyRequest, AplPolicyResponse>
   sealedSecrets: TeamResource<SealedSecretManifestRequest, SealedSecretManifestResponse>
+  teams: Teams
   workloads: TeamResource<AplWorkloadRequest, AplWorkloadResponse>
 }
 
@@ -47,6 +49,7 @@ export function createResources(values: ValuesRepository): Resources {
     netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
     policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
     sealedSecrets: new SealedSecrets(values),
+    teams: new Teams(values),
     workloads: new Workloads(values),
   }
 }

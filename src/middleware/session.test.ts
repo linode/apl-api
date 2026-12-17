@@ -398,6 +398,8 @@ describe('session middleware', () => {
     }
 
     it.each([
+      '/v2/teams',
+      '/v2/teams/demo',
       '/v2/teams/demo/netpols',
       '/v2/teams/demo/netpols/web',
       '/v2/teams/demo/NETPOLS',
@@ -415,8 +417,8 @@ describe('session middleware', () => {
       expect(next).toHaveBeenCalledTimes(1)
     })
 
-    it('still creates a session for a path that only starts the same', async () => {
-      await runOn('/v2/teams/demo/netpolsx')
+    it.each(['/v2/teams/demo/netpolsx', '/v2/teams/demo/apps'])('still creates a session for %s', async (path) => {
+      await runOn(path)
 
       expect(mockUuidv4).toHaveBeenCalledTimes(1)
     })
