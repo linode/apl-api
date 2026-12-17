@@ -174,11 +174,11 @@ While both exist:
 
 Tests move with the resource. They aren't kept twice:
 
-| Level                            | Tests                                                                               | With                                                        |
-| -------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `ValuesRepository.commitAndPush` | Commit, push, Root updated; cleanup on error; a conflict syncs Root and gives a 409 | Real git against a temporary bare repo, like `git.test.ts`  |
-| `TeamResources` and resources    | `AlreadyExists`, `NotExistError`, put versus patch, what gets written               | A fake `ValuesRepository` whose worktree records the writes |
-| Handlers and authz               | Route to resource, permissions                                                      | Fake resources passed to `initApp`                          |
+| Level                            | Tests                                                                                                                                            | With                                                                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `ValuesRepository.commitAndPush` | Root updated after a save, not after nothing to commit, a throwing callback or a conflict; a conflict syncs Root; the worktree is always removed | Fakes for `Worktree` and Root. Git itself is covered by `git.test.ts` and the opt-in stress test, so CI needs no git binary |
+| `TeamResources` and resources    | `AlreadyExists`, `NotExistError`, put versus patch, what gets written                                                                            | A fake `ValuesRepository` whose worktree records the writes                                                                 |
+| Handlers and authz               | Route to resource, permissions                                                                                                                   | Fake resources passed to `initApp`                                                                                          |
 
 ## Considered Options
 

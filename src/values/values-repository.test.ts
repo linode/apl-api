@@ -1,117 +1,102 @@
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
-import { join } from 'path'
-import { simpleGit } from 'simple-git'
+import { GitConflictError } from 'src/error'
+import { FileStore } from 'src/fileStore/file-store'
 import type { Git } from 'src/git'
 import type { AplTeamObject } from 'src/otomi-models'
 import type { Root } from './root'
-import type { ValuesRepository } from './values-repository'
-
-const base = join(tmpdir(), `apl-values-repository-${process.pid}`)
-const remotePath = join(base, 'remote.git')
-const rootPath = join(base, 'root')
-const branch = 'main'
-// Git.isRootClone() compares against GIT_LOCAL_PATH, read when src/git is first loaded
-process.env.GIT_LOCAL_PATH = rootPath
-// The uuid stub repeats ids across test files, and worktrees share GIT_WORKTREES_PATH with them
-jest.mock('uuid', () => ({ v4: () => jest.requireActual<typeof import('crypto')>('crypto').randomUUID() }))
+import { ValuesRepository } from './values-repository'
+import { Worktree } from './worktree'
 
 const netpolPath = 'env/teams/demo/netpols/web.yaml'
 const netpol: AplTeamObject = {
   kind: 'AplTeamNetworkControl',
   metadata: { name: 'web', labels: { 'apl.io/teamId': 'demo' } },
-  spec: { ruleType: { type: 'egress' } },
+  spec: { ruleType: { type: 'ingress' } },
+  status: {},
 }
 
-async function remoteFile(file: string): Promise<string | undefined> {
-  return simpleGit(remotePath)
-    .show([`${branch}:${file}`])
-    .catch(() => undefined)
+/** Records writes like Worktree does; git behaviour itself is covered by git.test.ts and the stress test. */
+function fakeWorktree(save: jest.Mock) {
+  const changes = new Map<string, AplTeamObject | undefined>()
+  return {
+    git: { path: '/tmp/otomi/values/worktree', save },
+    changes,
+    write: async (resource: AplTeamObject) => void changes.set(netpolPath, resource),
+    delete: async (filePath: string) => void changes.set(filePath, undefined),
+  }
 }
 
 describe('ValuesRepository.commitAndPush', () => {
-  let root: Git
-  let rootStack: Root
+  let root: Root
+  let removeWorktree: jest.Mock
+  let save: jest.Mock
   let values: ValuesRepository
-  let GitConflictError: typeof import('src/error').GitConflictError
 
-  beforeAll(async () => {
-    rmSync(base, { recursive: true, force: true })
-    mkdirSync(base, { recursive: true })
-    await simpleGit().raw(['init', '--bare', '-b', branch, remotePath])
-    const seedPath = join(base, 'seed')
-    await simpleGit().clone(remotePath, seedPath)
-    const seed = simpleGit(seedPath)
-    await seed.addConfig('user.name', 'seed').addConfig('user.email', 'seed@test')
-    mkdirSync(join(seedPath, 'env/settings'), { recursive: true })
-    writeFileSync(join(seedPath, 'env/settings/cluster.yaml'), 'name: test\n')
-    await seed.checkoutLocalBranch(branch)
-    await seed.add('.').commit('seed').push('origin', branch)
-
-    const { default: getRepo } = await import('src/git')
-    root = await getRepo(rootPath, { repoUrl: `file://${remotePath}`, branch, email: 'api@test' } as any)
-    ;({ GitConflictError } = await import('src/error'))
-    const { FileStore } = await import('src/fileStore/file-store')
-    rootStack = {
-      git: root,
+  beforeEach(() => {
+    removeWorktree = jest.fn()
+    save = jest.fn().mockResolvedValue(true)
+    root = {
+      git: { removeWorktree } as unknown as Git,
       fileStore: new FileStore(),
       requestSync: jest.fn().mockResolvedValue(undefined),
       reloadAfterPublish: jest.fn(),
     }
-    const { ValuesRepository: Repository } = await import('./values-repository')
-    values = new Repository(rootStack)
+    jest.spyOn(Worktree, 'create').mockResolvedValue(fakeWorktree(save) as unknown as Worktree)
+    values = new ValuesRepository(root)
   })
 
-  afterAll(() => rmSync(base, { recursive: true, force: true }))
+  afterEach(() => jest.restoreAllMocks())
 
-  /** Worktrees git still has registered, apart from Root itself. */
-  const worktreesLeft = async () =>
-    (await simpleGit(rootPath).raw(['worktree', 'list', '--porcelain']))
-      .split('\n')
-      .filter((line) => line.startsWith('worktree ') && line !== `worktree ${realpathSync(rootPath)}`)
+  it('saves as the editor, updates Root and removes the worktree', async () => {
+    const result = await values.commitAndPush('editor@test', async (worktree) => {
+      await worktree.write(netpol)
+      return netpol
+    })
 
-  it('pushes what the callback wrote, updates Root and removes the worktree', async () => {
+    expect(result).toBe(netpol)
+    expect(save).toHaveBeenCalledWith('editor@test')
+    expect(root.fileStore.get(netpolPath)).toEqual(netpol)
+    expect(root.reloadAfterPublish).toHaveBeenCalled()
+    expect(removeWorktree).toHaveBeenCalledWith('/tmp/otomi/values/worktree')
+  })
+
+  it('removes a deleted file from Root', async () => {
+    root.fileStore.set(netpolPath, netpol)
+
+    await values.commitAndPush('editor@test', (worktree) => worktree.delete(netpolPath))
+
+    expect(root.fileStore.get(netpolPath)).toBeUndefined()
+  })
+
+  it('leaves Root alone when there was nothing to commit', async () => {
+    save.mockResolvedValue(false)
+
     await values.commitAndPush('editor@test', (worktree) => worktree.write(netpol))
 
-    expect(await remoteFile(netpolPath)).toContain('egress')
-    expect(rootStack.fileStore.get(netpolPath)).toEqual(netpol)
-    expect(await worktreesLeft()).toEqual([])
+    expect(root.fileStore.get(netpolPath)).toBeUndefined()
+    expect(root.reloadAfterPublish).not.toHaveBeenCalled()
   })
 
-  it('pushes nothing and leaves Root alone when the callback throws', async () => {
-    const other = { ...netpol, metadata: { ...netpol.metadata, name: 'other' } }
-
+  it('saves nothing and leaves Root alone when the callback throws', async () => {
     await expect(
-      values.commitAndPush('editor@test', async (worktree) => {
-        await worktree.write(other)
-        throw new Error('validation failed')
+      values.commitAndPush('editor@test', async () => {
+        throw new Error('invalid')
       }),
-    ).rejects.toThrow('validation failed')
+    ).rejects.toThrow('invalid')
 
-    expect(await remoteFile('env/teams/demo/netpols/other.yaml')).toBeUndefined()
-    expect(rootStack.fileStore.get('env/teams/demo/netpols/other.yaml')).toBeUndefined()
-    expect(await worktreesLeft()).toEqual([])
+    expect(save).not.toHaveBeenCalled()
+    expect(root.reloadAfterPublish).not.toHaveBeenCalled()
+    expect(removeWorktree).toHaveBeenCalled()
   })
 
   it('syncs Root on a conflict and leaves Root alone', async () => {
-    const externalPath = join(base, 'external')
-    rmSync(externalPath, { recursive: true, force: true })
-    await simpleGit().clone(remotePath, externalPath)
-    const external = simpleGit(externalPath)
-    await external.addConfig('user.name', 'operator').addConfig('user.email', 'operator@test')
-    writeFileSync(
-      join(externalPath, netpolPath),
-      'kind: AplTeamNetworkControl\nspec: { ruleType: { type: ingress } }\n',
-    )
-    await external.add('.').commit('operator').push('origin', branch)
-    const changed = { ...netpol, spec: { ruleType: { type: 'ingress', ingress: { mode: 'AllowAll' } } } }
+    save.mockRejectedValue(new GitConflictError('conflict'))
 
-    await expect(values.commitAndPush('editor@test', (worktree) => worktree.write(changed))).rejects.toBeInstanceOf(
+    await expect(values.commitAndPush('editor@test', (worktree) => worktree.write(netpol))).rejects.toThrow(
       GitConflictError,
     )
 
-    expect(rootStack.requestSync).toHaveBeenCalled()
-    expect(rootStack.fileStore.get(netpolPath)).toEqual(netpol)
-    expect(await worktreesLeft()).toEqual([])
+    expect(root.requestSync).toHaveBeenCalled()
+    expect(root.fileStore.get(netpolPath)).toBeUndefined()
+    expect(removeWorktree).toHaveBeenCalled()
   })
 })
