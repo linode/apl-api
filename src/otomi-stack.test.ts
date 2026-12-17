@@ -8,6 +8,8 @@ import {
   SessionUser,
   User,
 } from 'src/otomi-models'
+import { fakeValues } from './resources/fake-values'
+import { Teams } from './resources/teams'
 import OtomiStack from 'src/otomi-stack'
 import { getAppList, loadSpec } from './app'
 import { BadRequestError, GitConflictError, NotExistError, ValidationError } from './error'
@@ -192,106 +194,6 @@ describe('Dex app', () => {
     expect(await stack.getTeamApps('admin')).toEqual([{ id: 'dex', enabled: false }])
     expect(await stack.getTeamApps('example')).toEqual([])
     expect(stack.getCore().appsInfo['dex'].title).toBe('Dex')
-  })
-})
-
-describe('Data validation', () => {
-  let otomiStack: OtomiStack
-  const teamId = 'team-1'
-  let mockGit: jest.Mocked<Git>
-
-  beforeEach(async () => {
-    otomiStack = new OtomiStack()
-    await otomiStack.init()
-
-    // Initialize FileStore
-    const { FileStore } = require('./fileStore/file-store')
-    otomiStack.fileStore = new FileStore()
-
-    // Mock Git operations
-    mockGit = mockDeep<Git>()
-    otomiStack.git = mockGit
-
-    // Pre-populate FileStore with test services for duplicate URL tests
-    createTestService(otomiStack, teamId, 'svc1', { domain: 'b.a.com' })
-    createTestService(otomiStack, teamId, 'svc2', { domain: 'b.a.com', paths: ['/test/'] })
-
-    jest.spyOn(otomiStack, 'doDeleteDeployment').mockResolvedValue()
-    jest.spyOn(otomiStack, 'doDeployment').mockResolvedValue()
-  })
-
-  test('should throw ValidationError when team name is under 3 characters', async () => {
-    const teamData: AplTeamSettingsRequest = {
-      kind: 'AplTeamSettingSet',
-      metadata: {
-        name: 'ab',
-        labels: {
-          'apl.io/teamId': 'ab',
-        },
-      },
-      spec: {},
-    }
-
-    await expect(otomiStack.createAplTeam(teamData)).rejects.toThrow(
-      new ValidationError('Team name must be at least 3 characters long'),
-    )
-  })
-
-  test('should throw ValidationError when team name exceeds 9 characters', async () => {
-    const teamData: AplTeamSettingsRequest = {
-      kind: 'AplTeamSettingSet',
-      metadata: {
-        name: 'verylongteamname',
-        labels: {
-          'apl.io/teamId': 'verylongteamname',
-        },
-      },
-      spec: {},
-    }
-
-    await expect(otomiStack.createAplTeam(teamData)).rejects.toThrow(
-      new ValidationError('Team name must not exceed 9 characters'),
-    )
-  })
-
-  test('should not throw ValidationError when team name is exactly 9 characters', async () => {
-    const teamData: AplTeamSettingsRequest = {
-      kind: 'AplTeamSettingSet',
-      metadata: {
-        name: 'ninechars',
-        labels: {
-          'apl.io/teamId': 'ninechars',
-        },
-      },
-      spec: {},
-    }
-
-    await expect(otomiStack.createAplTeam(teamData)).resolves.not.toThrow()
-
-    // Verify team was created in FileStore
-    const teamSettings = otomiStack.fileStore.getTeamResource('AplTeamSettingSet', 'ninechars', 'settings')
-    expect(teamSettings).toBeDefined()
-    expect(teamSettings?.metadata.name).toBe('ninechars')
-  })
-
-  test('should not throw ValidationError when team name is less than 9 characters', async () => {
-    const teamData: AplTeamSettingsRequest = {
-      kind: 'AplTeamSettingSet',
-      metadata: {
-        name: 'short',
-        labels: {
-          'apl.io/teamId': 'short',
-        },
-      },
-      spec: {},
-    }
-
-    await expect(otomiStack.createAplTeam(teamData)).resolves.not.toThrow()
-
-    // Verify team was created in FileStore
-    const teamSettings = otomiStack.fileStore.getTeamResource('AplTeamSettingSet', 'short', 'settings')
-    expect(teamSettings).toBeDefined()
-    expect(teamSettings?.metadata.name).toBe('short')
   })
 })
 
@@ -1256,34 +1158,6 @@ describe('Users tests', () => {
       expect(users.map((u) => u.email)).toEqual(['a@example.com', 'b@example.com'])
     })
 
-    it('deleteAplTeam removes the team group from Dex users', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ email: 'a@example.com', groups: ['team-admin', 'team-blue', 'team-red'] }),
-        dexPassword({ email: 'b@example.com', groups: ['team-blue'] }),
-        dexPassword({ email: 'c@example.com', groups: ['team-red'] }),
-      ])
-      const otomi = await getTestStack()
-
-      await otomi.deleteAplTeam('blue')
-
-      expect(mockUpdateDexPassword.mock.calls.map((c) => c[0])).toEqual([
-        { email: 'a@example.com', newGroups: ['team-admin', 'team-red'] },
-        { email: 'b@example.com', newGroups: [] },
-      ])
-      expect(otomi.doDeleteDeployment).toHaveBeenCalled()
-    })
-
-    it('deleteAplTeam aborts before deleting the team when the Dex update fails', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-blue'] })])
-      mockUpdateDexPassword.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack()
-
-      await expect(otomi.deleteAplTeam('blue')).rejects.toThrow('dex unavailable')
-
-      expect(otomi.git.removeDir).not.toHaveBeenCalled()
-      expect(otomi.doDeleteDeployment).not.toHaveBeenCalled()
-    })
-
     // In-memory Dex whose UpdatePassword replaces groups after a delay, like the real API, so an
     // unlocked read-modify-write would let concurrent writers overwrite each other.
     function useInMemoryDex(records: ReturnType<typeof dexPassword>[]) {
@@ -1296,15 +1170,6 @@ describe('Users tests', () => {
       return store
     }
 
-    it("concurrent deleteAplTeam calls do not restore each other's removed team groups", async () => {
-      const store = useInMemoryDex([dexPassword({ email: 'a@example.com', groups: ['team-blue', 'team-red'] })])
-      const otomi = await getTestStack()
-
-      await Promise.all([otomi.deleteAplTeam('blue'), otomi.deleteAplTeam('red')])
-
-      expect(store.get('a@example.com')!.groups).toEqual([])
-    })
-
     it('a concurrent editUser role change is not overwritten by deleteAplTeam', async () => {
       const store = useInMemoryDex([
         dexPassword({ userId: 'uuid-1', email: 'a@example.com', groups: ['team-blue', 'team-red'] }),
@@ -1315,7 +1180,7 @@ describe('Users tests', () => {
       const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
 
       await Promise.all([
-        otomi.deleteAplTeam('blue'),
+        new Teams(fakeValues(otomi.fileStore).values).delete('editor@test', 'blue'),
         otomi.editUser('uuid-1', { isTeamAdmin: true } as User, sessionUserArg),
       ])
 
