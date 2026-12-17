@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt, SessionUser, User } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v1:users')
 
@@ -11,7 +12,7 @@ const debug = Debug('otomi:api:v1:users')
 export const getUser = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { userId } = req.params
   debug(`getUser(${userId})`)
-  const data = await req.otomi.getUser(userId, req.user)
+  const data = await resources(req).users.get(userId, req.user)
   res.json(data)
 }
 
@@ -22,7 +23,7 @@ export const getUser = async (req: OpenApiRequestExt, res: Response): Promise<vo
 export const editUser = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { userId } = req.params
   debug(`editUser(${userId})`)
-  const data = await req.otomi.editUser(userId, req.body as User, req.user as SessionUser)
+  const data = await resources(req).users.edit(userId, req.body as User, req.user as SessionUser)
   res.json(data)
 }
 
@@ -33,6 +34,6 @@ export const editUser = async (req: OpenApiRequestExt, res: Response): Promise<v
 export const deleteUser = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { userId } = req.params
   debug(`deleteUser(${userId})`)
-  await req.otomi.deleteUser(userId)
+  await resources(req).users.delete(userId)
   res.status(200).end()
 }

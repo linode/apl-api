@@ -19,6 +19,7 @@ export function fakeValues(fileStore: FileStore) {
   const values = {
     getTeamResource: (kind, teamId, name) => fileStore.getTeamResource(kind, teamId, name),
     getTeamResources: (kind, teamId) => Array.from(fileStore.getTeamResourcesByKindAndTeamId(kind, teamId).values()),
+    getTeamIds: () => fileStore.getTeamIds(),
     getAllTeamResources: (kind) => Array.from(fileStore.getAllTeamResourcesByKind(kind).values()),
     commitAndPush: async (editor, write) => {
       const commit: FakeCommit = {

@@ -206,6 +206,7 @@ beforeAll(async () => {
 
 describe('API V2 authz tests', () => {
   let app: Express
+  const usersResource = () => (app.locals.resources as Resources).users
   let otomiStack: OtomiStack
   let agent: TestAgent
 
@@ -301,8 +302,8 @@ describe('API V2 authz tests', () => {
     })
 
     jest.spyOn(otomiStack, 'getApiStatus').mockReturnValue({ locked: false })
-    jest.spyOn(otomiStack, 'logout').mockResolvedValue(undefined)
-    jest.spyOn(otomiStack, 'resetOwnPassword').mockResolvedValue(undefined)
+    jest.spyOn(usersResource(), 'logout').mockResolvedValue(undefined)
+    jest.spyOn(usersResource(), 'resetOwnPassword').mockResolvedValue(undefined)
 
     jest.spyOn(otomiStack, 'createAplCatalog').mockResolvedValue(mockCatalogResource as any)
     jest.spyOn(otomiStack, 'getAplCatalog').mockReturnValue(mockCatalogResource as any)
@@ -2073,7 +2074,7 @@ describe('API V2 authz tests', () => {
 
     test('the wrong-current-password response body contains nothing but a generic message', async () => {
       jest
-        .spyOn(otomiStack, 'resetOwnPassword')
+        .spyOn(usersResource(), 'resetOwnPassword')
         .mockRejectedValueOnce(new BadRequestError('Current password is incorrect.'))
 
       const res = await agent

@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt, User } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v1:users')
 
@@ -10,7 +11,7 @@ const debug = Debug('otomi:api:v1:users')
  */
 export const getAllUsers = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   debug('getAllUsers')
-  const v = await req.otomi.getAllUsers(req.user)
+  const v = await resources(req).users.list(req.user)
   res.json(v)
 }
 
@@ -20,6 +21,6 @@ export const getAllUsers = async (req: OpenApiRequestExt, res: Response): Promis
  */
 export const createUser = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   debug('createUser')
-  const v = await req.otomi.createUser(req.body as User)
+  const v = await resources(req).users.create(req.body as User)
   res.json(v)
 }
