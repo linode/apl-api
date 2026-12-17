@@ -8,12 +8,12 @@ import { v4 as uuidv4 } from 'uuid'
 export const GIT_WORKTREES_PATH = '/tmp/otomi/values'
 
 /** What a resource may do in a write; git and change tracking stay with ValuesRepository. */
-export type WorktreeWriter = Pick<Worktree, 'write' | 'delete'>
+export type WorktreeWriter = Pick<Worktree, 'write' | 'delete' | 'writeText' | 'createEmptyFile' | 'deleteFile'>
 
 /** A temporary checkout of the Values Repository. Collects the files of one change. */
 export class Worktree {
   /** File path → new content, or undefined when the file is deleted. */
-  readonly changes = new Map<string, AplTeamObject | undefined>()
+  readonly changes = new Map<string, AplTeamObject | string | undefined>()
 
   private constructor(readonly git: Git) {}
 
@@ -32,7 +32,21 @@ export class Worktree {
   }
 
   async delete(kind: AplKind, teamId: string, name: string): Promise<void> {
-    const filePath = getResourceFilePath(kind, name, teamId)
+    await this.deleteFile(getResourceFilePath(kind, name, teamId))
+  }
+
+  /** For files that aren't resources, like workload values. Root's FileStore gets the text too. */
+  async writeText(filePath: string, text: string): Promise<void> {
+    await this.git.writeTextFile(filePath, text)
+    this.changes.set(filePath, text)
+  }
+
+  /** Git only: Root's FileStore doesn't get the file. */
+  async createEmptyFile(filePath: string): Promise<void> {
+    await this.git.writeTextFile(filePath, '')
+  }
+
+  async deleteFile(filePath: string): Promise<void> {
     await this.git.removeFile(filePath)
     this.changes.set(filePath, undefined)
   }

@@ -16,12 +16,13 @@ const netpol: AplTeamObject = {
 
 /** Records writes like Worktree does; git behaviour itself is covered by git.test.ts and the stress test. */
 function fakeWorktree(save: jest.Mock) {
-  const changes = new Map<string, AplTeamObject | undefined>()
+  const changes = new Map<string, AplTeamObject | string | undefined>()
   return {
     git: { path: '/tmp/otomi/values/worktree', save, getCommitSha: async () => 'base' },
     changes,
     write: async (resource: AplTeamObject) => void changes.set(netpolPath, resource),
     delete: async () => void changes.set(netpolPath, undefined),
+    writeText: async (filePath: string, text: string) => void changes.set(filePath, text),
   }
 }
 
@@ -69,6 +70,14 @@ describe('ValuesRepository.commitAndPush', () => {
     await values.commitAndPush('editor@test', (worktree) => worktree.delete('AplTeamNetworkControl', 'demo', 'web'))
 
     expect(root.fileStore.get(netpolPath)).toBeUndefined()
+  })
+
+  it('puts a written text file in Root', async () => {
+    const valuesPath = 'env/teams/demo/workloadValues/web.yaml'
+
+    await values.commitAndPush('editor@test', async (worktree) => worktree.writeText(valuesPath, 'replicas: 2'))
+
+    expect(root.fileStore.get(valuesPath)).toBe('replicas: 2')
   })
 
   it('leaves Root alone when there was nothing to commit', async () => {
