@@ -2,6 +2,8 @@ import { Request } from 'express'
 import {
   AplBuildRequest,
   AplBuildResponse,
+  AplCodeRepoRequest,
+  AplCodeRepoResponse,
   AplNetpolRequest,
   AplNetpolResponse,
   AplPolicyRequest,
@@ -11,15 +13,17 @@ import {
 } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
 import { buildRules } from './builds'
+import { CodeRepos } from './coderepos'
 import { netpolRules } from './netpols'
 import { serviceRules } from './services'
-import { TeamResources } from './team-resources'
+import { TeamResource, TeamResources } from './team-resources'
 
 export interface Resources {
-  aplServices: TeamResources<AplServiceRequest, AplServiceResponse>
-  builds: TeamResources<AplBuildRequest, AplBuildResponse>
-  netpols: TeamResources<AplNetpolRequest, AplNetpolResponse>
-  policies: TeamResources<AplPolicyRequest, AplPolicyResponse>
+  aplServices: TeamResource<AplServiceRequest, AplServiceResponse>
+  builds: TeamResource<AplBuildRequest, AplBuildResponse>
+  codeRepos: TeamResource<AplCodeRepoRequest, AplCodeRepoResponse>
+  netpols: TeamResource<AplNetpolRequest, AplNetpolResponse>
+  policies: TeamResource<AplPolicyRequest, AplPolicyResponse>
 }
 
 export function createResources(values: ValuesRepository): Resources {
@@ -31,6 +35,7 @@ export function createResources(values: ValuesRepository): Resources {
       'Container image',
       buildRules((name) => values.isAppEnabled(name)),
     ),
+    codeRepos: new CodeRepos(values),
     netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
     policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
   }
