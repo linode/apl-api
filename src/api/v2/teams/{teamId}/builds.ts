@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { AplBuildRequest, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:builds')
 
@@ -11,7 +12,7 @@ const debug = Debug('otomi:api:v2:teams:builds')
 export const getTeamAplBuilds = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId } = req.params
   debug(`getTeamBuilds(${teamId})`)
-  const v = req.otomi.getTeamAplBuilds(teamId)
+  const v = resources(req).builds.listForTeam(teamId)
   res.json(v)
 }
 
@@ -22,6 +23,6 @@ export const getTeamAplBuilds = (req: OpenApiRequestExt, res: Response): void =>
 export const createAplBuild = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug(`createBuild(${teamId}, ...)`)
-  const v = await req.otomi.createAplBuild(teamId, req.body as AplBuildRequest)
+  const v = await resources(req).builds.create(req.user.email, teamId, req.body as AplBuildRequest)
   res.json(v)
 }
