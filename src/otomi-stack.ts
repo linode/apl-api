@@ -62,7 +62,6 @@ import {
   ObjWizard,
   Policies,
   Policy,
-  SealedSecretManifestRequest,
   SealedSecretManifestResponse,
   Service,
   ServiceSpec,
@@ -81,13 +80,7 @@ import {
   toTeamObject,
   WorkloadName,
 } from 'src/otomi-models'
-import {
-  arrayToObject,
-  getSanitizedErrorMessage,
-  getServiceUrl,
-  getValuesSchema,
-  removeBlankAttributes,
-} from 'src/utils'
+import { getSanitizedErrorMessage, getServiceUrl, getValuesSchema, removeBlankAttributes } from 'src/utils'
 import {
   API_NAMESPACE,
   CATALOG_CACHE_PATH,
@@ -154,16 +147,7 @@ import {
 } from './utils/harborUtils'
 import { isKnativeSupported } from './utils/k8sUtils'
 import { getV1ObjectFromApl } from './utils/manifests'
-import {
-  encryptAndMergeSecrets,
-  ensureSealedSecretMetadata,
-  extractSecretPaths,
-  extractSettingsSecrets,
-  filterChangedSecrets,
-  getSealedSecretsPEM,
-  removeSettingsSecrets,
-  sealedSecretManifest,
-} from './utils/sealedSecretUtils'
+import { ensureSealedSecretMetadata, extractSecretPaths, getSealedSecretsPEM } from './utils/sealedSecretUtils'
 import { defineClusterId, ObjectStorageClient } from './utils/wizardUtils'
 import { fetchWorkloadCatalog } from './utils/workloadUtils'
 import KubeCfgGenerator from './kubecfg'
@@ -206,10 +190,6 @@ const env = cleanEnv({
 })
 
 const clusterSettingsFilePath = 'env/settings/cluster.yaml'
-
-function getNamespaceSealedSecretsValuesFilePath(namespace: string, sealedSecretsName: string): string {
-  return `env/manifests/namespaces/${namespace}/sealedsecrets/${sealedSecretsName}.yaml`
-}
 
 function getTeamKnowledgeBaseValuesFilePath(teamId: string, knowledgeBaseName: string): string {
   return `env/teams/${teamId}/knowledgebases/${knowledgeBaseName}`
@@ -408,7 +388,7 @@ export default class OtomiStack {
     } as SettingsInfo
   }
 
-  async createObjWizard(data: ObjWizard): Promise<ObjWizard> {
+  async createObjWizard(data: ObjWizard, saveSettings: (settings: Settings) => Promise<unknown>): Promise<ObjWizard> {
     const { obj } = await this.getSettings(['obj'])
     const settingsdata = { obj: { ...obj, showWizard: data.showWizard } }
     const createdBuckets = [] as Array<string>
@@ -474,7 +454,7 @@ export default class OtomiStack {
         },
       }
     }
-    await this.editSettings(settingsdata as Settings, 'obj')
+    await saveSettings(settingsdata as Settings)
     debug('Object storage settings have been configured.')
     return {
       status: 'success',
@@ -560,51 +540,6 @@ export default class OtomiStack {
     }
   }
 
-  /**
-   * Extracts secrets from settings data, encrypts changed values,
-   * merges with existing sealed secret, and saves the result.
-   */
-  private async extractAndStoreSettingsSecrets(
-    settingId: string,
-    updatedSettingsData: Record<string, any>,
-  ): Promise<AplRecord | undefined> {
-    const valuesSchema = await getValuesSchema()
-    const subSchema = valuesSchema.properties?.[settingId]
-    if (!subSchema) return undefined
-
-    const secretPaths = extractSecretPaths(subSchema)
-    const newSecrets = extractSettingsSecrets(secretPaths, updatedSettingsData[settingId])
-    if (Object.keys(newSecrets).length === 0) return undefined
-
-    const sealedSecretName = `${settingId}-secrets`
-    const sealedSecretPath = getNamespaceSealedSecretsValuesFilePath(APL_SECRETS_NAMESPACE, sealedSecretName)
-
-    const existingManifest = await this.git.readFile(sealedSecretPath)
-    const existingEncryptedData: Record<string, string> =
-      (existingManifest?.spec?.encryptedData as Record<string, string>) || {}
-
-    const changedSecrets = filterChangedSecrets(newSecrets, existingEncryptedData)
-    const mergedEncryptedData = await encryptAndMergeSecrets(
-      sealedSecretName,
-      APL_SECRETS_NAMESPACE,
-      changedSecrets,
-      existingEncryptedData,
-    )
-
-    return this.saveNamespaceSealedSecret(APL_SECRETS_NAMESPACE, {
-      kind: 'SealedSecret',
-      metadata: { name: sealedSecretName },
-      spec: {
-        encryptedData: mergedEncryptedData,
-        template: {
-          type: 'kubernetes.io/opaque',
-          immutable: false,
-          metadata: { name: sealedSecretName, namespace: APL_SECRETS_NAMESPACE },
-        },
-      },
-    })
-  }
-
   private transformOtomiNodeSelector(settings: Settings): void {
     const nodeSelector = settings.otomi?.nodeSelector
     if (!Array.isArray(nodeSelector)) {
@@ -614,61 +549,6 @@ export default class OtomiStack {
       }))
       set(settings, 'otomi.nodeSelector', nodeSelectorArray)
     }
-  }
-
-  async editSettings(data: Settings, settingId: string): Promise<Settings> {
-    const settings = await this.getSettings()
-    const updatedSettingsData: any = { ...data }
-    if (settingId === 'otomi') {
-      // convert otomi.nodeSelector to object
-      if (Array.isArray(updatedSettingsData.otomi?.nodeSelector)) {
-        const nodeSelectorArray = updatedSettingsData.otomi.nodeSelector
-        const nodeSelectorObject = nodeSelectorArray.reduce((acc, { name, value }) => {
-          return { ...acc, [name]: value }
-        }, {})
-        updatedSettingsData.otomi.nodeSelector = nodeSelectorObject
-      }
-      const updatedGitSettings = updatedSettingsData.otomi?.git as GitConfig
-      if (updatedGitSettings?.repoUrl && updatedGitSettings?.password) {
-        // For backwards compatibility, update only if provided data is sufficient, but do not raise an error
-        await this.storeGitConfig(updatedGitSettings)
-      }
-      unset(updatedSettingsData, 'otomi.git')
-    }
-
-    const sealedSecretRecord = await this.extractAndStoreSettingsSecrets(settingId, updatedSettingsData)
-
-    // Strip secrets from settings before disk storage
-    const valuesSchema = await getValuesSchema()
-    const subSchema = valuesSchema.properties?.[settingId]
-    if (subSchema) {
-      const secretPaths = extractSecretPaths(subSchema)
-      const diskData = cloneDeep(updatedSettingsData[settingId])
-      removeSettingsSecrets(secretPaths, diskData)
-      settings[settingId] = removeBlankAttributes(diskData as Record<string, any>)
-    } else {
-      settings[settingId] = removeBlankAttributes(updatedSettingsData[settingId] as Record<string, any>)
-    }
-
-    const settingKindMap = getSettingsFileMaps(this.getRepoPath())
-    const kind = settingKindMap.get(settingId)
-    if (!kind) {
-      throw new Error(`Unknown settingId ${settingId}`)
-    }
-    const filePath = getResourceFilePath(kind.kind, settingId)
-    const spec = settings[settingId]
-    const aplObject = toPlatformObject(kind.kind, settingId, spec)
-
-    this.fileStore.set(filePath, aplObject)
-
-    await this.saveSettings()
-    const aplRecords: AplRecord[] = [{ filePath, content: aplObject }]
-    if (sealedSecretRecord) aplRecords.push(sealedSecretRecord)
-    await this.doDeployments(aplRecords)
-
-    // Return settings with secret values from the incoming data
-    settings[settingId] = removeBlankAttributes(updatedSettingsData[settingId] as Record<string, any>)
-    return settings
   }
 
   async migrateGitSettings(params: GitConfig, remoteHasContent: boolean): Promise<void> {
@@ -1015,19 +895,6 @@ export default class OtomiStack {
     await this.git.writeFile(filePath, content)
 
     return { filePath, content }
-  }
-
-  async saveNamespaceSealedSecret(namespace: string, data: SealedSecretManifestRequest): Promise<AplRecord> {
-    debug(`Saving sealed secrets for namsapce: ${namespace}`)
-    const { metadata } = data
-    const sealedSecretChartValues = sealedSecretManifest(undefined, data, namespace)
-    const aplRecord = this.fileStore.set(
-      getNamespaceSealedSecretsValuesFilePath(namespace, metadata.name),
-      sealedSecretChartValues,
-    )
-    await this.git.writeFile(aplRecord.filePath, sealedSecretChartValues as any)
-
-    return aplRecord
   }
 
   async deleteTeamConfigItem(kind: AplKind, teamId: string, name: string): Promise<string> {
@@ -1822,78 +1689,6 @@ export default class OtomiStack {
     return Buffer.from(secret.data!['.dockerconfigjson'], 'base64').toString('ascii')
   }
 
-  async createAplNamespaceSealedSecret(
-    namespace: string,
-    data: SealedSecretManifestRequest,
-  ): Promise<SealedSecretManifestResponse> {
-    if (data.metadata.name.length < 2) throw new ValidationError('Secret name must be at least 2 characters long')
-    if (this.fileStore.getNamespaceResource('AplNamespaceSealedSecret', data.metadata.name, namespace)) {
-      throw new AlreadyExists('SealedSecret name already exists')
-    }
-    const aplRecord = await this.saveNamespaceSealedSecret(namespace, data)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as unknown as SealedSecretManifestResponse
-  }
-
-  async editAplNamespaceSealedSecret(
-    namespace: string,
-    name: string,
-    data: DeepPartial<SealedSecretManifestRequest>,
-    patch = false,
-  ): Promise<SealedSecretManifestResponse> {
-    const existing = await this.getAplNamespaceSealedSecret(namespace, name)
-
-    let updatedRequest: SealedSecretManifestRequest
-    if (patch) {
-      // Merge mode: merge encryptedData
-      updatedRequest = {
-        kind: 'SealedSecret',
-        metadata: { name },
-        spec: {
-          encryptedData: merge(
-            cloneDeep(existing.spec.encryptedData || {}),
-            (data.spec?.encryptedData || {}) as Record<string, string>,
-          ),
-          template: (data.spec?.template ?? existing.spec.template) as SealedSecretManifestRequest['spec']['template'],
-        },
-      }
-    } else {
-      // Replace mode: use provided encryptedData or existing
-      updatedRequest = {
-        kind: 'SealedSecret',
-        metadata: { name },
-        spec: {
-          encryptedData: ((data.spec?.encryptedData ?? existing.spec.encryptedData) || {}) as Record<string, string>,
-          template: {
-            type: data.spec?.template?.type ?? existing.spec.template?.type,
-            immutable: data.spec?.template?.immutable ?? existing.spec.template?.immutable,
-            metadata: (data.spec?.template?.metadata ?? existing.spec.template?.metadata) as
-              | { annotations?: Record<string, string>; labels?: Record<string, string>; finalizers?: string[] }
-              | undefined,
-          },
-        },
-      }
-    }
-
-    const aplRecord = await this.saveNamespaceSealedSecret(namespace, updatedRequest)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as unknown as SealedSecretManifestResponse
-  }
-
-  async deleteAplNamespaceSealedSecret(namespace: string, name: string): Promise<void> {
-    const filePath = this.fileStore.deleteNamespaceResource('AplNamespaceSealedSecret', namespace, name)
-    await this.git.removeFile(filePath)
-    await this.doDeleteDeployment([filePath])
-  }
-
-  async getAplNamespaceSealedSecret(namespace: string, name: string): Promise<SealedSecretManifestResponse> {
-    const sealedSecret = this.fileStore.getNamespaceResource('AplNamespaceSealedSecret', name, namespace)
-    if (!sealedSecret) {
-      throw new NotExistError(`SealedSecret ${name} not found in namespace ${namespace}`)
-    }
-    return ensureSealedSecretMetadata(sealedSecret as SealedSecretManifestResponse)
-  }
-
   getAllAplSealedSecrets(): SealedSecretManifestResponse[] {
     const files = this.fileStore.getAllTeamResourcesByKind('SealedSecret')
     return Array.from(files.values()).map((secret) => {
@@ -1906,31 +1701,6 @@ export default class OtomiStack {
 
   getAplNamespacesWithSealedSecrets(): string[] {
     return this.fileStore.getNamespacesWithSealedSecrets()
-  }
-
-  getAllAplNamespaceSealedSecrets(): SealedSecretManifestResponse[] {
-    const files = this.fileStore.getAllNamespaceResourcesByKind('AplNamespaceSealedSecret')
-
-    return Array.from(files.entries()).map(([filePath, secret]) => {
-      const manifest = secret as SealedSecretManifestResponse
-
-      // strict match: env/manifests/namespaces/{namespace}/...
-      const match = filePath.match(/^env\/manifests\/namespaces\/([^/]+)\//)
-      const namespace = match?.[1]
-
-      if (namespace) set(manifest, 'spec.template.metadata.namespace', namespace)
-      return manifest
-    })
-  }
-
-  getAplNamespaceSealedSecrets(namespace: string): SealedSecretManifestResponse[] {
-    const files = this.fileStore.getNamespaceResourcesByKind('AplNamespaceSealedSecret', namespace)
-
-    return Array.from(files.values()).map((secret) => {
-      const manifest = secret as SealedSecretManifestResponse
-      set(manifest, 'spec.template.metadata.namespace', namespace)
-      return manifest
-    })
   }
 
   getAplSealedSecrets(teamId: string): SealedSecretManifestResponse[] {
@@ -2156,35 +1926,6 @@ export default class OtomiStack {
     const aplPlatformObject = buildPlatformObject('AplApp', id, spec)
     const filePath = this.fileStore.setPlatformResource(aplPlatformObject)
     await this.git.writeFile(filePath, aplPlatformObject)
-  }
-
-  async saveSettings(): Promise<void> {
-    // Read raw settings from fileStore (without sealed secret merging)
-    // to avoid writing encrypted ciphertext into settings YAML files
-    const settings: Record<string, Record<string, any>> = {}
-    const settingsFileMaps = getSettingsFileMaps(this.getRepoPath())
-
-    for (const [name, fileMap] of settingsFileMaps.entries()) {
-      const files = this.fileStore.getPlatformResourcesByKind(fileMap.kind)
-      for (const [, content] of files) {
-        settings[name] = cloneDeep(content?.spec || content)
-      }
-    }
-
-    // Transform otomi nodeSelector from array back to object for disk storage
-    if (settings.otomi?.nodeSelector && Array.isArray(settings.otomi.nodeSelector)) {
-      settings.otomi.nodeSelector = arrayToObject(settings.otomi.nodeSelector as [])
-    }
-
-    // Save each setting as a separate AplPlatformObject
-    for (const [settingName, fileMap] of settingsFileMaps.entries()) {
-      const settingValue = settings[settingName]
-      if (settingValue) {
-        const aplPlatformObject = buildPlatformObject(fileMap.kind, settingName, settingValue)
-        const filePath = this.fileStore.setPlatformResource(aplPlatformObject)
-        await this.git.writeFile(filePath, aplPlatformObject)
-      }
-    }
   }
 
   async transformService(service: AplServiceResponse): Promise<Record<string, any>> {
