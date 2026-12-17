@@ -92,6 +92,7 @@ jest.mock('./clients/dexClient', () => ({
   terminateSessionsByUser: (...args: any[]) => mockTerminateSessionsByUser(...args),
   verifyDexPassword: (...args: any[]) => mockVerifyDexPassword(...args),
   decodeDexUserId: jest.requireActual('./clients/dexClient').decodeDexUserId,
+  isLocalDexSubject: jest.requireActual('./clients/dexClient').isLocalDexSubject,
   withDexGroupLock: jest.requireActual('./clients/dexClient').withDexGroupLock,
   DEX_NO_GROUPS_SENTINEL: '__no_groups__',
   DexProvisionError: class DexProvisionError extends Error {},
@@ -103,6 +104,7 @@ jest.mock('./utils/sealedSecretUtils', () => {
     __esModule: true,
     ...originalModule,
     createPlatformSealedSecretManifest: jest.fn().mockResolvedValue('mock-sealed-secret-yaml'),
+    getSealedSecretsPEM: jest.fn().mockResolvedValue(''),
   }
 })
 
@@ -1647,6 +1649,10 @@ describe('Users tests', () => {
       expect(otomi.git.removeFile).not.toHaveBeenCalled()
     })
 
+    // Dex's `sub` claim is base64(protobuf) of { user_id, conn_id }.
+    const localUser: SessionUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
+    const externalUser: SessionUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISDGV4dGVybmFsLWlkcA' }
+
     it('logout calls Dex TerminateSessionsByUser with the decoded raw Dex user id', async () => {
       // Dex's `sub` claim is base64(protobuf) of { user_id: 'session-user', conn_id: 'local' }.
       const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
@@ -1711,7 +1717,7 @@ describe('Users tests', () => {
       mockVerifyDexPassword.mockResolvedValueOnce(false)
       const otomi = await getTestStack()
 
-      await expect(otomi.resetOwnPassword(sessionUser, 'wrong-pw', 'brand-new-password')).rejects.toMatchObject({
+      await expect(otomi.resetOwnPassword(localUser, 'wrong-pw', 'brand-new-password')).rejects.toMatchObject({
         code: 400,
       })
 
@@ -1721,7 +1727,7 @@ describe('Users tests', () => {
     it('resetOwnPassword rejects a new password identical to the current one, before verifying it or touching Dex', async () => {
       const otomi = await getTestStack()
 
-      await expect(otomi.resetOwnPassword(sessionUser, 'same-password', 'same-password')).rejects.toThrow()
+      await expect(otomi.resetOwnPassword(localUser, 'same-password', 'same-password')).rejects.toThrow()
 
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
       expect(mockTerminateSessionsByUser).not.toHaveBeenCalled()
@@ -1731,7 +1737,7 @@ describe('Users tests', () => {
     it('resetOwnPassword rejects a new password shorter than 8 characters before verifying the current one', async () => {
       const otomi = await getTestStack()
 
-      await expect(otomi.resetOwnPassword(sessionUser, 'correct-current-pw', 'short')).rejects.toThrow()
+      await expect(otomi.resetOwnPassword(localUser, 'correct-current-pw', 'short')).rejects.toThrow()
 
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
       expect(mockUpdateDexPassword).not.toHaveBeenCalled()
@@ -1740,9 +1746,34 @@ describe('Users tests', () => {
     it('resetOwnPassword rejects a new password over 72 bytes before verifying the current one', async () => {
       const otomi = await getTestStack()
 
-      await expect(otomi.resetOwnPassword(sessionUser, 'correct-current-pw', 'a'.repeat(73))).rejects.toThrow()
+      await expect(otomi.resetOwnPassword(localUser, 'correct-current-pw', 'a'.repeat(73))).rejects.toThrow()
 
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
+    })
+
+    it('resetOwnPassword rejects a user from an external IdP without touching Dex', async () => {
+      const otomi = await getTestStack()
+
+      await expect(
+        otomi.resetOwnPassword(externalUser, 'correct-current-pw', 'brand-new-password'),
+      ).rejects.toMatchObject({ code: 403 })
+
+      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
+      expect(mockTerminateSessionsByUser).not.toHaveBeenCalled()
+      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a local user', localUser, true],
+      ['a user from an external IdP', externalUser, false],
+      ['the default platform admin', { ...platformAdminSession, sub: localUser.sub }, false],
+    ])('getSession sets canResetPassword for %s', async (_case, user, expected) => {
+      const otomi = await getTestStack()
+      const { getSessionStack } = require('src/middleware')
+      jest.mocked(getSessionStack).mockResolvedValue(otomi)
+      jest.spyOn(otomi as any, 'getObjStorageRegions').mockResolvedValue([])
+
+      expect((await otomi.getSession(user)).canResetPassword).toBe(expected)
     })
 
     it('resetOwnPassword rejects for the default platform admin, whose password is a Dex staticPassword, not a storage record', async () => {
