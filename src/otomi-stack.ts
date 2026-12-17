@@ -175,7 +175,6 @@ import { getV1ObjectFromApl } from './utils/manifests'
 import { hashPassword } from './utils/passwordUtils'
 import {
   encryptAndMergeSecrets,
-  ensureEncryptedData,
   ensureSealedSecretMetadata,
   extractSecretPaths,
   extractSettingsSecrets,
@@ -229,10 +228,6 @@ const env = cleanEnv({
 const clusterSettingsFilePath = 'env/settings/cluster.yaml'
 const MIN_USER_PASSWORD_LENGTH = 8
 const MAX_USER_PASSWORD_BYTES = 72
-
-function getTeamSealedSecretsValuesFilePath(teamId: string, sealedSecretsName: string): string {
-  return `env/teams/${teamId}/sealedsecrets/${sealedSecretsName}.yaml`
-}
 
 function getNamespaceSealedSecretsValuesFilePath(namespace: string, sealedSecretsName: string): string {
   return `env/manifests/namespaces/${namespace}/sealedsecrets/${sealedSecretsName}.yaml`
@@ -1107,26 +1102,6 @@ export default class OtomiStack {
     await this.git.writeFile(filePath, content)
 
     return { filePath, content }
-  }
-
-  async saveTeamSealedSecret(teamId: string, inData: SealedSecretManifestRequest): Promise<AplRecord> {
-    const data = { ...inData }
-    debug(`Saving sealed secrets of team: ${teamId}`)
-    const { metadata } = data
-
-    // Server-side encryption fallback: encrypts any plain text values that weren't sealed client-side.
-    if (data.spec.encryptedData && Object.keys(data.spec.encryptedData).length > 0) {
-      data.spec.encryptedData = await ensureEncryptedData(data.spec.encryptedData, teamId)
-    }
-
-    const sealedSecretChartValues = sealedSecretManifest(teamId, data)
-    const aplRecord = this.fileStore.set(
-      getTeamSealedSecretsValuesFilePath(teamId, metadata.name),
-      sealedSecretChartValues,
-    )
-    await this.git.writeFile(aplRecord.filePath, sealedSecretChartValues as any)
-
-    return aplRecord
   }
 
   async saveNamespaceSealedSecret(namespace: string, data: SealedSecretManifestRequest): Promise<AplRecord> {
@@ -2189,19 +2164,6 @@ export default class OtomiStack {
     return Buffer.from(secret.data!['.dockerconfigjson'], 'base64').toString('ascii')
   }
 
-  async createAplSealedSecret(
-    teamId: string,
-    data: SealedSecretManifestRequest,
-  ): Promise<SealedSecretManifestResponse> {
-    if (data.metadata.name.length < 2) throw new ValidationError('Secret name must be at least 2 characters long')
-    if (this.fileStore.getTeamResource('SealedSecret', teamId, data.metadata.name)) {
-      throw new AlreadyExists('SealedSecret name already exists')
-    }
-    const aplRecord = await this.saveTeamSealedSecret(teamId, data)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as unknown as SealedSecretManifestResponse
-  }
-
   async createAplNamespaceSealedSecret(
     namespace: string,
     data: SealedSecretManifestRequest,
@@ -2211,51 +2173,6 @@ export default class OtomiStack {
       throw new AlreadyExists('SealedSecret name already exists')
     }
     const aplRecord = await this.saveNamespaceSealedSecret(namespace, data)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as unknown as SealedSecretManifestResponse
-  }
-
-  async editAplSealedSecret(
-    teamId: string,
-    name: string,
-    data: DeepPartial<SealedSecretManifestRequest>,
-    patch = false,
-  ): Promise<SealedSecretManifestResponse> {
-    const existing = await this.getAplSealedSecret(teamId, name)
-
-    let updatedRequest: SealedSecretManifestRequest
-    if (patch) {
-      // Merge mode: merge encryptedData
-      updatedRequest = {
-        kind: 'SealedSecret',
-        metadata: { name },
-        spec: {
-          encryptedData: merge(
-            cloneDeep(existing.spec.encryptedData || {}),
-            (data.spec?.encryptedData || {}) as Record<string, string>,
-          ),
-          template: (data.spec?.template ?? existing.spec.template) as SealedSecretManifestRequest['spec']['template'],
-        },
-      }
-    } else {
-      // Replace mode: use provided encryptedData or existing
-      updatedRequest = {
-        kind: 'SealedSecret',
-        metadata: { name },
-        spec: {
-          encryptedData: ((data.spec?.encryptedData ?? existing.spec.encryptedData) || {}) as Record<string, string>,
-          template: {
-            type: data.spec?.template?.type ?? existing.spec.template?.type,
-            immutable: data.spec?.template?.immutable ?? existing.spec.template?.immutable,
-            metadata: (data.spec?.template?.metadata ?? existing.spec.template?.metadata) as
-              | { annotations?: Record<string, string>; labels?: Record<string, string>; finalizers?: string[] }
-              | undefined,
-          },
-        },
-      }
-    }
-
-    const aplRecord = await this.saveTeamSealedSecret(teamId, updatedRequest)
     await this.doDeployment(aplRecord)
     return aplRecord.content as unknown as SealedSecretManifestResponse
   }
@@ -2305,24 +2222,10 @@ export default class OtomiStack {
     return aplRecord.content as unknown as SealedSecretManifestResponse
   }
 
-  async deleteAplSealedSecret(teamId: string, name: string): Promise<void> {
-    const filePath = this.fileStore.deleteTeamResource('SealedSecret', teamId, name)
-    await this.git.removeFile(filePath)
-    await this.doDeleteDeployment([filePath])
-  }
-
   async deleteAplNamespaceSealedSecret(namespace: string, name: string): Promise<void> {
     const filePath = this.fileStore.deleteNamespaceResource('AplNamespaceSealedSecret', namespace, name)
     await this.git.removeFile(filePath)
     await this.doDeleteDeployment([filePath])
-  }
-
-  async getAplSealedSecret(teamId: string, name: string): Promise<SealedSecretManifestResponse> {
-    const sealedSecret = this.fileStore.getTeamResource('SealedSecret', teamId, name)
-    if (!sealedSecret) {
-      throw new NotExistError(`SealedSecret ${name} not found in team ${teamId}`)
-    }
-    return ensureSealedSecretMetadata(sealedSecret as SealedSecretManifestResponse, teamId)
   }
 
   async getAplNamespaceSealedSecret(namespace: string, name: string): Promise<SealedSecretManifestResponse> {
