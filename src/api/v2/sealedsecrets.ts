@@ -2,6 +2,7 @@ import Debug from 'debug'
 import { Response } from 'express'
 import { ensureStatus } from 'src/api/response-utils'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:sealedsecrets')
 
@@ -11,7 +12,7 @@ const debug = Debug('otomi:api:v2:sealedsecrets')
  */
 export const getAllAplSealedSecrets = (req: OpenApiRequestExt, res: Response): void => {
   debug('getAllSealedSecrets')
-  const all = req.otomi.getAllAplSealedSecrets()
+  const all = resources(req).sealedSecrets.listAll()
   // Defense in depth: filter even if ACL is misconfigured.
   const v = req.user.isPlatformAdmin
     ? all
