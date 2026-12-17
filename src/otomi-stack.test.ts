@@ -1,23 +1,12 @@
-import bcrypt from 'bcryptjs'
 import { mockDeep } from 'jest-mock-extended'
-import {
-  AplCodeRepoResponse,
-  AplServiceRequest,
-  AplTeamSettingsRequest,
-  App,
-  SessionUser,
-  User,
-} from 'src/otomi-models'
-import { fakeValues } from './resources/fake-values'
-import { Teams } from './resources/teams'
+import { AplCodeRepoResponse, AplServiceRequest, AplTeamSettingsRequest, App } from 'src/otomi-models'
 import OtomiStack from 'src/otomi-stack'
 import { getAppList, loadSpec } from './app'
-import { BadRequestError, GitConflictError, NotExistError, ValidationError } from './error'
+import { BadRequestError, GitConflictError } from './error'
 import { FileStore as AppFileStore } from './fileStore/file-store'
 import { pathExists, unlink } from 'fs-extra'
 import { Git } from './git'
 import { extractRepositoryRefs, getAuthenticatedGitClient } from './utils/codeRepoUtils'
-import { deriveDexGroups } from './utils/userUtils'
 
 jest.mock('./tty', () => ({
   __esModule: true,
@@ -75,31 +64,6 @@ jest.mock('./k8s-operations', () => {
   }
 })
 
-const mockCreateDexPassword = jest.fn().mockResolvedValue(undefined)
-const mockUpdateDexPassword = jest.fn().mockResolvedValue(undefined)
-const mockDeleteDexPassword = jest.fn().mockResolvedValue(undefined)
-const mockListDexPasswords = jest.fn().mockResolvedValue([])
-const mockListUserIdentitiesByUserId = jest.fn().mockResolvedValue([])
-const mockDeleteDexUserIdentity = jest.fn().mockResolvedValue(undefined)
-const mockTerminateSessionsByUser = jest.fn().mockResolvedValue(0)
-const mockVerifyDexPassword = jest.fn().mockResolvedValue(true)
-jest.mock('./clients/dexClient', () => ({
-  __esModule: true,
-  createDexPassword: (...args: any[]) => mockCreateDexPassword(...args),
-  updateDexPassword: (...args: any[]) => mockUpdateDexPassword(...args),
-  deleteDexPassword: (...args: any[]) => mockDeleteDexPassword(...args),
-  listDexPasswords: (...args: any[]) => mockListDexPasswords(...args),
-  listUserIdentitiesByUserId: (...args: any[]) => mockListUserIdentitiesByUserId(...args),
-  deleteDexUserIdentity: (...args: any[]) => mockDeleteDexUserIdentity(...args),
-  terminateSessionsByUser: (...args: any[]) => mockTerminateSessionsByUser(...args),
-  verifyDexPassword: (...args: any[]) => mockVerifyDexPassword(...args),
-  decodeDexUserId: jest.requireActual('./clients/dexClient').decodeDexUserId,
-  isLocalDexSubject: jest.requireActual('./clients/dexClient').isLocalDexSubject,
-  withDexGroupLock: jest.requireActual('./clients/dexClient').withDexGroupLock,
-  DEX_NO_GROUPS_SENTINEL: '__no_groups__',
-  DexProvisionError: class DexProvisionError extends Error {},
-}))
-
 jest.mock('./utils/sealedSecretUtils', () => {
   const originalModule = jest.requireActual('./utils/sealedSecretUtils')
   return {
@@ -130,24 +94,6 @@ beforeAll(async () => {
 
   await loadSpec()
 })
-
-// Dex password records returned by the mocked listDexPasswords
-const testDexPasswords: any[] = []
-
-beforeEach(() => {
-  testDexPasswords.length = 0
-  mockListDexPasswords.mockImplementation(async () => [...testDexPasswords])
-})
-
-function createTestUser(otomiStack: OtomiStack, user: User): void {
-  testDexPasswords.push({
-    email: user.email,
-    hash: Buffer.from('$2a$10$testhash'),
-    username: user.email.split('@')[0],
-    userId: user.id,
-    groups: deriveDexGroups(user),
-  })
-}
 
 function createTestTeam(otomiStack: OtomiStack, teamId: string, spec: any = {}): void {
   const teamSettings: AplTeamSettingsRequest = {
@@ -240,1382 +186,279 @@ describe('Workload values', () => {
   })
 })
 
-describe('Users tests', () => {
-  let otomiStack: OtomiStack
-  let mockGit: jest.Mocked<Git>
-
+describe('Maintenance user cleanup', () => {
   const domainSuffix = 'dev.linode-apl.net'
 
-  const platformAdminSession: SessionUser = {
-    email: `platform-admin@${domainSuffix}`,
-    isPlatformAdmin: true,
-    isTeamAdmin: false,
-    authz: {},
-    teams: [],
-    roles: [],
-    sub: 'platform-admin',
-  }
-  const teamAdminSession: SessionUser = {
-    email: `team-admin@${domainSuffix}`,
-    isPlatformAdmin: false,
-    isTeamAdmin: true,
-    authz: {},
-    teams: ['team1'],
-    roles: [],
-    sub: 'team-admin',
-  }
-  const sessionUser: SessionUser = {
-    email: `session@${domainSuffix}`,
-    isPlatformAdmin: false,
-    isTeamAdmin: false,
-    authz: {},
-    teams: [],
-    roles: [],
-    sub: 'session-user',
-  }
-  const defaultPlatformAdmin: User = {
-    id: 'user-1',
-    email: `platform-admin@${domainSuffix}`,
-    isPlatformAdmin: true,
-    isTeamAdmin: false,
-    teams: [],
-  }
-  const anyPlatformAdmin: User = {
-    id: 'user-2',
-    email: `any-admin@${domainSuffix}`,
-    isPlatformAdmin: true,
-    isTeamAdmin: false,
-    teams: [],
-  }
-  const teamAdmin: User = {
-    id: 'user-3',
-    email: `team-admin@${domainSuffix}`,
-    isPlatformAdmin: false,
-    isTeamAdmin: true,
-    teams: [],
-  }
-  const teamMember1: User = {
-    id: 'user-4',
-    email: `team-member1@${domainSuffix}`,
-    isPlatformAdmin: false,
-    isTeamAdmin: false,
-    teams: [],
-  }
-  const teamMember2: User = {
-    id: 'user-5',
-    email: `team-member2@${domainSuffix}`,
-    isPlatformAdmin: false,
-    isTeamAdmin: false,
-    teams: [],
-  }
+  async function getTestStack(): Promise<OtomiStack> {
+    const stack = new OtomiStack()
+    await stack.init()
+    stack.fileStore = new AppFileStore()
+    stack.git = mockDeep<Git>()
 
-  beforeEach(async () => {
-    otomiStack = new OtomiStack()
-    await otomiStack.init()
-
-    // Initialize FileStore
-    const { FileStore } = require('./fileStore/file-store')
-    otomiStack.fileStore = new FileStore()
-
-    // Mock Git operations
-    mockGit = mockDeep<Git>()
-    otomiStack.git = mockGit
-
-    // Mock getSessionStack to return this otomiStack instance
-    const { getSessionStack } = require('src/middleware')
-    jest.mocked(getSessionStack).mockResolvedValue(otomiStack)
-
-    jest.spyOn(otomiStack, 'getSettings').mockResolvedValue({
+    jest.spyOn(stack, 'doDeleteDeployment').mockResolvedValue()
+    jest.spyOn(stack, 'doDeployment').mockResolvedValue()
+    jest.spyOn(stack, 'doDeployments').mockResolvedValue()
+    jest.spyOn(stack, 'getSettings').mockResolvedValue({
       cluster: { name: 'default-cluster', domainSuffix, provider: 'linode' },
     })
-    jest.spyOn(otomiStack, 'doDeleteDeployment').mockResolvedValue()
-    jest.spyOn(otomiStack, 'doDeployment').mockResolvedValue()
-    mockCreateDexPassword.mockClear()
-    mockUpdateDexPassword.mockClear()
 
-    // Pre-create platform admin users in Dex
-    createTestUser(otomiStack, defaultPlatformAdmin)
-    createTestUser(otomiStack, anyPlatformAdmin)
-  })
+    return stack
+  }
 
-  afterEach(() => {
-    jest.restoreAllMocks()
-  })
+  describe('deleteGiteaUsers', () => {
+    const appValues: Record<string, Record<string, unknown>> = {}
 
-  test('should not allow deleting the default platform admin user', async () => {
-    await expect(otomiStack.deleteUser('user-1')).rejects.toMatchObject({
-      code: 403,
-      publicMessage: 'Cannot delete the default platform admin user',
-    })
-  })
+    async function getGiteaTestStack(): Promise<OtomiStack> {
+      const otomi = await getTestStack()
+      jest
+        .spyOn(otomi, 'getApp')
+        .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
+      return otomi
+    }
 
-  test('should allow deleting any other platform admin user', async () => {
-    expect(await otomiStack.deleteUser('user-2')).toBeUndefined()
-  })
-
-  describe('User Retrieve Validation', () => {
-    beforeEach(async () => {
-      otomiStack = new OtomiStack()
-      await otomiStack.init()
-
-      // Initialize FileStore
-      const { FileStore } = require('./fileStore/file-store')
-      otomiStack.fileStore = new FileStore()
-
-      mockGit = mockDeep<Git>()
-      otomiStack.git = mockGit
-
-      // Pre-create test user in Dex
-      createTestUser(otomiStack, teamMember1)
-    })
-
-    it('should return full user for platform admin', async () => {
-      const result = await otomiStack.getUser(teamMember1.id!, platformAdminSession)
-      const { id, email, isPlatformAdmin, isTeamAdmin, teams } = teamMember1
-      expect(result).toMatchObject({ id, email, isPlatformAdmin, isTeamAdmin, teams })
-    })
-
-    it('should return limited user info for team admin', async () => {
-      const result = await otomiStack.getUser(teamMember1.id!, teamAdminSession)
-      expect(result).toEqual({
-        id: teamMember1.id,
-        email: teamMember1.email,
-        isPlatformAdmin: teamMember1.isPlatformAdmin,
-        isTeamAdmin: teamMember1.isTeamAdmin,
-        teams: teamMember1.teams,
-      })
-    })
-
-    it('should throw 403 for regular user', async () => {
-      try {
-        await otomiStack.getUser(teamMember1.id!, { ...sessionUser, isPlatformAdmin: false, isTeamAdmin: false })
-        fail('Expected error was not thrown')
-      } catch (err: any) {
-        expect(err).toHaveProperty('code', 403)
-      }
-    })
-
-    it('should return all users for platform admin in getAllUsers', async () => {
-      const users = await otomiStack.getAllUsers(platformAdminSession)
-      expect(users.some((u) => u.id === teamMember1.id)).toBe(true)
-    })
-
-    it('should return limited info for team admin in getAllUsers', async () => {
-      const users = await otomiStack.getAllUsers(teamAdminSession)
-      expect(users[0]).toHaveProperty('id')
-      expect(users[0]).toHaveProperty('email')
-      expect(users[0]).toHaveProperty('isPlatformAdmin')
-      expect(users[0]).toHaveProperty('isTeamAdmin')
-      expect(users[0]).toHaveProperty('teams')
-    })
-
-    it('should throw 403 for regular user in getAllUsers', async () => {
-      try {
-        await otomiStack.getAllUsers({ ...sessionUser, isPlatformAdmin: false, isTeamAdmin: false })
-        fail('Expected error was not thrown')
-      } catch (err: any) {
-        expect(err).toHaveProperty('code', 403)
-      }
-    })
-  })
-
-  describe('User Creation Validation', () => {
-    describe('Username Length Validation', () => {
-      it('should not create a user with less than 3 characters', async () => {
-        await expect(otomiStack.createUser({ email: 'a@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage: 'Username (the part of the email before "@") must be between 3 and 30 characters.',
-        })
-      })
-
-      it('should not create a user with more than 30 characters', async () => {
-        await expect(otomiStack.createUser({ email: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage: 'Username (the part of the email before "@") must be between 3 and 30 characters.',
-        })
-      })
-    })
-
-    describe('Username Format Validation', () => {
-      it('should not create a user if the username starts with non-alphanumeric characters', async () => {
-        await expect(otomiStack.createUser({ email: '-abc@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage: 'Invalid username (the part of the email before "@") format.',
-        })
-      })
-
-      it('should not create a user if the username ends with non-alphanumeric characters', async () => {
-        await expect(otomiStack.createUser({ email: 'abc-@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage: 'Invalid username (the part of the email before "@") format.',
-        })
-      })
-
-      it('should not create a user if the username includes consecutive non-alphanumeric characters', async () => {
-        await expect(otomiStack.createUser({ email: 'ab--c@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage: 'Invalid username (the part of the email before "@") format.',
-        })
-      })
-
-      it('should not allow creating a user in a team that does not exist', async () => {
-        createTestTeam(otomiStack, 'team1')
-
-        await expect(
-          otomiStack.createUser({
-            ...teamMember1,
-            email: 'new-missing-team-user@dev.linode-apl.net',
-            teams: ['team1', 'team-does-not-exist'],
-          }),
-        ).rejects.toThrow(new NotExistError('Team(s) not found: team-does-not-exist'))
-
-        expect(mockCreateDexPassword).not.toHaveBeenCalled()
-      })
-
-      it('should allow creating a user in existing teams', async () => {
-        createTestTeam(otomiStack, 'team1')
-        createTestTeam(otomiStack, 'team2')
-
-        const result = await otomiStack.createUser({
-          ...teamMember1,
-          email: 'new-existing-team-user@dev.linode-apl.net',
-          teams: ['team1', 'team2'],
-        })
-
-        expect(result.teams).toEqual(['team1', 'team2'])
-        expect(mockCreateDexPassword).toHaveBeenCalled()
-      })
-    })
-
-    describe('Reserved Username Validation', () => {
-      it('should not create a user with gitea reserved usernames', async () => {
-        await expect(otomiStack.createUser({ email: 'user@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage: 'This username (the part of the email before "@") is reserved.',
-        })
-      })
-
-      it('should not create a user with the reserved platform admin username', async () => {
-        await expect(otomiStack.createUser({ email: 'otomi-admin@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage: 'This username (the part of the email before "@") is reserved.',
-        })
-      })
-
-      it('should not create a user with gitea reserved user patterns', async () => {
-        await expect(otomiStack.createUser({ email: 'a.keys@b.c' })).rejects.toMatchObject({
-          code: 400,
-          publicMessage:
-            'Usernames (the part of the email before "@") ending with .keys, .gpg, .rss, or .atom are not allowed.',
-        })
-      })
-    })
-  })
-
-  describe('User Editing Endpoints/Functions', () => {
-    describe('editUser', () => {
-      it('should allow platform admin to edit a user', async () => {
-        const user = { ...defaultPlatformAdmin, id: 'user-3', email: 'edit@dev.linode-apl.net' }
-        createTestUser(otomiStack, user)
-
-        const updated = { ...user, isTeamAdmin: true }
-        const result = await otomiStack.editUser(user.id, updated, platformAdminSession)
-
-        expect(result.isTeamAdmin).toBe(true)
-        expect(mockUpdateDexPassword).toHaveBeenCalled()
-      })
-
-      it('should not report fields that Dex does not store', async () => {
-        const user = { ...defaultPlatformAdmin, id: 'user-names', email: 'names@dev.linode-apl.net' }
-        createTestUser(otomiStack, user)
-
-        const result = await otomiStack.editUser(
-          user.id,
-          { ...user, firstName: 'edited' } as User,
-          platformAdminSession,
-        )
-
-        expect(result).not.toHaveProperty('firstName')
-        expect(await otomiStack.getUser(user.id, platformAdminSession)).not.toHaveProperty('firstName')
-      })
-
-      it('should not allow non-platform admin to edit a user', async () => {
-        const user = { ...defaultPlatformAdmin, id: 'user-4', email: 'edit2@dev.linode-apl.net' }
-        createTestUser(otomiStack, user)
-
-        await expect(
-          otomiStack.editUser(user.id, user, { ...sessionUser, isPlatformAdmin: false }),
-        ).rejects.toMatchObject({
-          code: 403,
-        })
-      })
-    })
-
-    it('should not allow editing a user into a team that does not exist', async () => {
-      createTestTeam(otomiStack, 'team1')
-
-      const user = {
-        ...teamMember1,
-        id: 'missing-team-user',
-        email: 'missing-team-user@dev.linode-apl.net',
-        teams: ['team1'],
-      }
-
-      createTestUser(otomiStack, user)
-
-      await expect(
-        otomiStack.editUser(
-          user.id!,
-          {
-            ...user,
-            teams: ['team1', 'team-does-not-exist'],
-          },
-          platformAdminSession,
-        ),
-      ).rejects.toThrow(new NotExistError('Team(s) not found: team-does-not-exist'))
-
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('should allow editing a user into existing teams', async () => {
-      createTestTeam(otomiStack, 'team1')
-      createTestTeam(otomiStack, 'team2')
-
-      const user = {
-        ...teamMember1,
-        id: 'existing-team-user',
-        email: 'existing-team-user@dev.linode-apl.net',
-        teams: ['team1'],
-      }
-
-      createTestUser(otomiStack, user)
-
-      const result = await otomiStack.editUser(
-        user.id!,
-        {
-          ...user,
-          teams: ['team1', 'team2'],
-        },
-        platformAdminSession,
+    beforeEach(() => {
+      mockGiteaClient.listUsers.mockResolvedValue([
+        { username: 'admin', email: 'admin@example.com' },
+        { username: 'otomi-admin', email: 'otomi-admin@example.com' },
+        { username: 'alice', email: 'alice@example.com' },
+        { username: 'bob', email: 'bob@example.com' },
+      ])
+      mockGiteaClient.listUserRepos.mockImplementation(async (username: string) =>
+        username === 'alice' ? ['alice/notes'] : [],
       )
-
-      expect(result.teams).toEqual(['team1', 'team2'])
-      expect(mockUpdateDexPassword).toHaveBeenCalled()
+      mockGiteaClient.deleteUser.mockResolvedValue(undefined)
+      mockGiteaClient.isHealthy.mockResolvedValue(true)
     })
 
-    describe('canTeamAdminUpdateUserTeams', () => {
-      // set session user as team admin
-      sessionUser.isPlatformAdmin = false
-      sessionUser.isTeamAdmin = true
-      sessionUser.teams = ['team1', 'team2']
-
-      // set team admin teams
-      teamAdmin.teams = ['team1', 'team2']
-
-      // set team member teams
-      teamMember1.teams = ['team1']
-
-      it('should allow team admin to add user to their own team', () => {
-        const result = otomiStack['canTeamAdminUpdateUserTeams'](sessionUser, teamMember1, ['team1', 'team2'])
-        expect(result).toBe(true)
-      })
-
-      it('should allow team admin to remove user from their own team', () => {
-        const result = otomiStack['canTeamAdminUpdateUserTeams'](sessionUser, teamMember1, [])
-        expect(result).toBe(true)
-      })
-
-      it('should not allow team admin to add user to a team they do not manage', () => {
-        const result = otomiStack['canTeamAdminUpdateUserTeams'](sessionUser, teamMember1, ['team3'])
-        expect(result).toBe(false)
-      })
-
-      it('should not allow team admin to remove themselves from their own team', () => {
-        const selfUser = { ...teamAdmin, email: sessionUser.email }
-        const result = otomiStack['canTeamAdminUpdateUserTeams'](sessionUser, selfUser, [])
-        expect(result).toBe(false)
-      })
-
-      it('should not allow team admin to remove another team admin from their managed team', () => {
-        const anotherAdmin = { ...teamAdmin }
-        const result = otomiStack['canTeamAdminUpdateUserTeams'](sessionUser, anotherAdmin, [])
-        expect(result).toBe(false)
-      })
-
-      it('should allow team admin to make no changes', () => {
-        const result = otomiStack['canTeamAdminUpdateUserTeams'](sessionUser, teamMember1, ['team1'])
-        expect(result).toBe(true)
-      })
-    })
-
-    describe('editTeamUsers', () => {
-      beforeEach(async () => {
-        sessionUser.teams = ['team1']
-        teamAdmin.teams = ['team1']
-        teamMember1.teams = ['team1']
-        teamMember2.teams = ['team2']
-
-        createTestTeam(otomiStack, 'team1')
-        createTestTeam(otomiStack, 'team2')
-
-        // Pre-create users in Dex
-        createTestUser(otomiStack, sessionUser)
-        createTestUser(otomiStack, teamAdmin)
-        createTestUser(otomiStack, teamMember1)
-        createTestUser(otomiStack, teamMember2)
-
-        jest.spyOn(otomiStack, 'doDeleteDeployment').mockResolvedValue()
-      })
-
-      it('should allow platform admin to update any user teams', async () => {
-        const platformAdmin = { ...sessionUser, isPlatformAdmin: true, isTeamAdmin: false }
-        const data = [{ ...teamMember1, teams: ['team1', 'team2'] }]
-        const result = await otomiStack.editTeamUsers(data, platformAdmin)
-        expect(result.find((u) => u.id === teamMember1.id)?.teams).toContain('team2')
-      })
-
-      it('should allow team admin to add user to their own team', async () => {
-        const data = [{ ...teamMember2, teams: ['team2', 'team1'] }]
-        const result = await otomiStack.editTeamUsers(data, sessionUser)
-        expect(result.find((u) => u.id === teamMember2.id)?.teams).toContain('team1')
-      })
-
-      it('should allow team admin to remove user from their own team', async () => {
-        const data = [{ ...teamMember1, teams: [] }]
-        const result = await otomiStack.editTeamUsers(data, sessionUser)
-        expect(result.find((u) => u.id === teamMember1.id)?.teams).not.toContain('team1')
-      })
-
-      it('should not allow team admin to add user to a team they do not manage', async () => {
-        const data = [{ ...teamMember2, teams: ['team3'] }]
-        await expect(otomiStack.editTeamUsers(data, sessionUser)).rejects.toMatchObject({
-          code: 403,
-          publicMessage:
-            'Team admins are permitted to add or remove users only within the teams they manage. However, they cannot remove themselves or other team admins from those teams.',
-        })
-      })
-
-      it('should not allow team admin to remove themselves from their own team', async () => {
-        sessionUser.teams = ['team1']
-        const data = [
-          {
-            name: 'Session User',
-            email: `session@${domainSuffix}`,
-            isPlatformAdmin: false,
-            isTeamAdmin: true,
-            teams: [],
-            roles: [],
-          },
-        ]
-        await expect(otomiStack.editTeamUsers(data, sessionUser)).rejects.toThrow()
-      })
-
-      it('should reject a request that omits teams instead of silently dropping all memberships', async () => {
-        const platformAdmin = { ...sessionUser, isPlatformAdmin: true, isTeamAdmin: false }
-        const data = [{ id: teamMember1.id }] as Pick<User, 'id' | 'teams'>[]
-        await expect(otomiStack.editTeamUsers(data, platformAdmin)).rejects.toMatchObject({ code: 400 })
-      })
-
-      it('should not allow regular user to update teams', async () => {
-        const regularUser = {
-          name: 'Regular User',
-          email: 'regular@mail.com',
-          isPlatformAdmin: false,
-          isTeamAdmin: false,
-          authz: {},
-          teams: ['team1'],
-          roles: [],
-          sub: 'regular-user',
-        }
-        const data = [{ ...teamMember2, teams: ['team1'] }]
-        await expect(otomiStack.editTeamUsers(data, regularUser)).rejects.toMatchObject({
-          code: 403,
-          publicMessage: "Only platform admins or team admins can modify a user's team memberships.",
-        })
-      })
-    })
-  })
-
-  describe('Dex provisioning', () => {
     afterEach(() => {
-      jest.clearAllMocks()
-      // useInMemoryDex installs implementations that clearAllMocks keeps; restore the defaults.
-      mockUpdateDexPassword.mockReset().mockResolvedValue(undefined)
-      mockListDexPasswords.mockReset().mockResolvedValue([])
+      Object.keys(appValues).forEach((id) => delete appValues[id])
+      jest.restoreAllMocks()
+      mockGiteaClient.listUsers.mockReset()
+      mockGiteaClient.listUserRepos.mockReset()
+      mockGiteaClient.deleteUser.mockReset()
+      mockGiteaClient.isHealthy.mockReset()
+      mockCreateGiteaAdminClient.mockClear()
     })
 
-    async function getTestStack(): Promise<OtomiStack> {
-      const stack = new OtomiStack()
-      await stack.init()
-      stack.fileStore = new AppFileStore()
-      stack.git = mockDeep<Git>()
+    it('deletes every user except admin and otomi-admin and reports their personal repos', async () => {
+      const otomi = await getGiteaTestStack()
 
-      jest.spyOn(stack, 'doDeleteDeployment').mockResolvedValue()
-      jest.spyOn(stack, 'doDeployment').mockResolvedValue()
-      jest.spyOn(stack, 'doDeployments').mockResolvedValue()
-      jest.spyOn(stack, 'getSettings').mockResolvedValue({
-        cluster: { name: 'default-cluster', domainSuffix, provider: 'linode' },
-      })
+      const response = await otomi.deleteGiteaUsers()
 
-      return stack
-    }
-
-    // A Dex Password record, as returned by ListPasswords — this is the only source of truth
-    // for a user's email/groups.
-    function dexPassword(overrides: Partial<{ userId: string; email: string; groups: string[] }> = {}) {
-      return {
-        email: 'existing@example.com',
-        hash: Buffer.from('$2a$10$existinghash'),
-        username: 'existing',
-        userId: 'uuid-1',
-        groups: ['team-blue'],
-        ...overrides,
-      }
-    }
-
-    it('createUser calls Dex CreatePassword with derived groups and a bcrypt hash, and writes nothing to Git', async () => {
-      const otomi = await getTestStack()
-      createTestTeam(otomi, 'blue')
-
-      await otomi.createUser({
-        email: 'newuser@example.com',
-        isPlatformAdmin: true,
-        isTeamAdmin: false,
-        teams: ['blue'],
-      } as User)
-
-      expect(mockCreateDexPassword).toHaveBeenCalledTimes(1)
-      const call = mockCreateDexPassword.mock.calls[0][0]
-      expect(call.email).toEqual('newuser@example.com')
-      expect(call.username).toEqual('newuser')
-      expect(call.groups).toEqual(['platform-admin', 'team-blue'])
-      expect(typeof call.passwordHash).toEqual('string')
-      expect(call.passwordHash.length).toBeGreaterThan(0)
-
-      expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
-      expect(otomi.doDeployment).not.toHaveBeenCalled()
-    })
-
-    it('createUser uses an admin-supplied initialPassword', async () => {
-      const otomi = await getTestStack()
-
-      const user = await otomi.createUser({
-        email: 'chosen@example.com',
-        isPlatformAdmin: false,
-        isTeamAdmin: false,
-        teams: [],
-        initialPassword: 'a-chosen-password',
-      } as User)
-
-      expect(user.initialPassword).toEqual('a-chosen-password')
-      const call = mockCreateDexPassword.mock.calls[0][0]
-      expect(await bcrypt.compare('a-chosen-password', call.passwordHash)).toBe(true)
-    })
-
-    it('createUser rejects an admin-supplied initialPassword shorter than the minimum', async () => {
-      const otomi = await getTestStack()
-
-      await expect(
-        otomi.createUser({
-          email: 'tooshort@example.com',
-          isPlatformAdmin: false,
-          isTeamAdmin: false,
-          teams: [],
-          initialPassword: 'short',
-        } as User),
-      ).rejects.toMatchObject({ code: 400 })
-
-      expect(mockCreateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('createUser rejects an admin-supplied initialPassword over 72 bytes', async () => {
-      const otomi = await getTestStack()
-
-      await expect(
-        otomi.createUser({
-          email: 'toolong@example.com',
-          isPlatformAdmin: false,
-          isTeamAdmin: false,
-          teams: [],
-          initialPassword: 'a'.repeat(73),
-        } as User),
-      ).rejects.toMatchObject({ code: 400 })
-
-      expect(mockCreateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('createUser aborts and writes nothing to Git when Dex provisioning fails', async () => {
-      mockCreateDexPassword.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack()
-
-      await expect(
-        otomi.createUser({
-          email: 'newuser@example.com',
-          isPlatformAdmin: false,
-          isTeamAdmin: false,
-          teams: [],
-        } as User),
-      ).rejects.toThrow()
-
-      expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
-    })
-
-    it('createUser dedupes against Dex, not Git', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ email: 'dupe@example.com' })])
-      const otomi = await getTestStack()
-
-      await expect(
-        otomi.createUser({ email: 'dupe@example.com', isPlatformAdmin: false, isTeamAdmin: false, teams: [] } as User),
-      ).rejects.toMatchObject({ publicMessage: 'User email already exists' })
-
-      expect(mockCreateDexPassword).not.toHaveBeenCalled()
-    })
-
-    describe('deleteGiteaUsers', () => {
-      const appValues: Record<string, Record<string, unknown>> = {}
-
-      async function getGiteaTestStack(): Promise<OtomiStack> {
-        const otomi = await getTestStack()
-        jest
-          .spyOn(otomi, 'getApp')
-          .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
-        return otomi
-      }
-
-      beforeEach(() => {
-        mockGiteaClient.listUsers.mockResolvedValue([
-          { username: 'admin', email: 'admin@example.com' },
-          { username: 'otomi-admin', email: 'otomi-admin@example.com' },
-          { username: 'alice', email: 'alice@example.com' },
-          { username: 'bob', email: 'bob@example.com' },
-        ])
-        mockGiteaClient.listUserRepos.mockImplementation(async (username: string) =>
-          username === 'alice' ? ['alice/notes'] : [],
-        )
-        mockGiteaClient.deleteUser.mockResolvedValue(undefined)
-        mockGiteaClient.isHealthy.mockResolvedValue(true)
-      })
-
-      afterEach(() => {
-        Object.keys(appValues).forEach((id) => delete appValues[id])
-        jest.restoreAllMocks()
-        mockGiteaClient.listUsers.mockReset()
-        mockGiteaClient.listUserRepos.mockReset()
-        mockGiteaClient.deleteUser.mockReset()
-        mockGiteaClient.isHealthy.mockReset()
-        mockCreateGiteaAdminClient.mockClear()
-      })
-
-      it('deletes every user except admin and otomi-admin and reports their personal repos', async () => {
-        const otomi = await getGiteaTestStack()
-
-        const response = await otomi.deleteGiteaUsers()
-
-        expect(response).toEqual({
-          dryRun: false,
-          results: [
-            { username: 'alice', email: 'alice@example.com', repos: ['alice/notes'], status: 'deleted' },
-            { username: 'bob', email: 'bob@example.com', repos: [], status: 'deleted' },
-          ],
-        })
-        expect(mockGiteaClient.deleteUser.mock.calls).toEqual([['alice'], ['bob']])
-        expect(mockCreateGiteaAdminClient).toHaveBeenCalledWith('otomi-admin', 'test-admin-password')
-      })
-
-      it('never deletes the built-in accounts, regardless of case', async () => {
-        mockGiteaClient.listUsers.mockResolvedValue([
-          { username: 'Admin', email: 'a@example.com' },
-          { username: 'OTOMI-ADMIN', email: 'b@example.com' },
-        ])
-        const otomi = await getGiteaTestStack()
-
-        const { results } = await otomi.deleteGiteaUsers()
-
-        expect(results).toEqual([])
-        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
-      })
-
-      it('never deletes the organization service accounts created by the Gitea operator', async () => {
-        mockGiteaClient.listUsers.mockResolvedValue([
-          { username: 'organization-team-demo', email: 'team-demo@mail.com' },
-          { username: 'organization-otomi', email: 'otomi@mail.com' },
-          { username: 'alice', email: 'alice@example.com' },
-        ])
-        const otomi = await getGiteaTestStack()
-
-        const { results } = await otomi.deleteGiteaUsers()
-
-        expect(results.map((result) => result.username)).toEqual(['alice'])
-        expect(mockGiteaClient.deleteUser.mock.calls).toEqual([['alice']])
-      })
-
-      it('never deletes the account it authenticates with when a custom admin username is configured', async () => {
-        appValues.gitea = { adminUsername: 'custom-admin' }
-        mockGiteaClient.listUsers.mockResolvedValue([{ username: 'custom-admin', email: 'c@example.com' }])
-        const otomi = await getGiteaTestStack()
-
-        const { results } = await otomi.deleteGiteaUsers()
-
-        expect(results).toEqual([])
-        expect(mockCreateGiteaAdminClient).toHaveBeenCalledWith('custom-admin', 'test-admin-password')
-      })
-
-      it('lists users and their personal repos without deleting anything on a dry run', async () => {
-        const otomi = await getGiteaTestStack()
-
-        const response = await otomi.deleteGiteaUsers(true)
-
-        expect(response).toEqual({
-          dryRun: true,
-          results: [
-            { username: 'alice', email: 'alice@example.com', repos: ['alice/notes'], status: 'dry-run' },
-            { username: 'bob', email: 'bob@example.com', repos: [], status: 'dry-run' },
-          ],
-        })
-        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
-      })
-
-      it('reports a failing user with its error and continues with the rest', async () => {
-        mockGiteaClient.deleteUser.mockRejectedValueOnce(new Error('gitea down'))
-        const otomi = await getGiteaTestStack()
-
-        const { results } = await otomi.deleteGiteaUsers()
-
-        expect(results).toEqual([
-          { username: 'alice', email: 'alice@example.com', status: 'failed', error: 'gitea down' },
+      expect(response).toEqual({
+        dryRun: false,
+        results: [
+          { username: 'alice', email: 'alice@example.com', repos: ['alice/notes'], status: 'deleted' },
           { username: 'bob', email: 'bob@example.com', repos: [], status: 'deleted' },
-        ])
+        ],
       })
-
-      it('fails instead of reporting an empty result when Gitea users cannot be listed', async () => {
-        mockGiteaClient.listUsers.mockRejectedValue(new Error('gitea unreachable'))
-        const otomi = await getGiteaTestStack()
-
-        await expect(otomi.deleteGiteaUsers()).rejects.toThrow('gitea unreachable')
-      })
-
-      it('returns 400 and does nothing when Gitea is disabled', async () => {
-        appValues.gitea = { enabled: false }
-        const otomi = await getGiteaTestStack()
-
-        await expect(otomi.deleteGiteaUsers()).rejects.toMatchObject({ code: 400 })
-        expect(mockCreateGiteaAdminClient).not.toHaveBeenCalled()
-        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
-      })
-
-      it('returns 503 and does nothing when Gitea is not healthy', async () => {
-        mockGiteaClient.isHealthy.mockResolvedValue(false)
-        const otomi = await getGiteaTestStack()
-
-        await expect(otomi.deleteGiteaUsers()).rejects.toMatchObject({ code: 503 })
-        expect(mockGiteaClient.listUsers).not.toHaveBeenCalled()
-        expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
-      })
+      expect(mockGiteaClient.deleteUser.mock.calls).toEqual([['alice'], ['bob']])
+      expect(mockCreateGiteaAdminClient).toHaveBeenCalledWith('otomi-admin', 'test-admin-password')
     })
 
-    describe('deleteHarborUsers', () => {
-      const appValues: Record<string, Record<string, unknown>> = {}
-
-      async function getHarborTestStack(): Promise<OtomiStack> {
-        const otomi = await getTestStack()
-        jest
-          .spyOn(otomi, 'getApp')
-          .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
-        return otomi
-      }
-
-      beforeEach(() => {
-        mockHarborClient.listUsers.mockResolvedValue([
-          { userId: 1, username: 'admin', email: 'admin@example.com' },
-          { userId: 3, username: 'alice', email: 'alice@example.com' },
-          { userId: 4, username: 'bob', email: 'bob@example.com' },
-        ])
-        mockHarborClient.deleteUser.mockResolvedValue(undefined)
-        mockHarborClient.isHealthy.mockResolvedValue(true)
-      })
-
-      afterEach(() => {
-        Object.keys(appValues).forEach((id) => delete appValues[id])
-        jest.restoreAllMocks()
-        mockHarborClient.listUsers.mockReset()
-        mockHarborClient.deleteUser.mockReset()
-        mockHarborClient.isHealthy.mockReset()
-        mockCreateHarborAdminClient.mockClear()
-      })
-
-      it('deletes every user except admin, logs each one and reports the result per user', async () => {
-        const info = jest.spyOn(console, 'info').mockImplementation(() => undefined)
-        const otomi = await getHarborTestStack()
-
-        const response = await otomi.deleteHarborUsers()
-
-        expect(response).toEqual({
-          dryRun: false,
-          results: [
-            { username: 'alice', email: 'alice@example.com', status: 'deleted' },
-            { username: 'bob', email: 'bob@example.com', status: 'deleted' },
-          ],
-        })
-        expect(mockHarborClient.deleteUser.mock.calls).toEqual([[3], [4]])
-        expect(mockCreateHarborAdminClient).toHaveBeenCalledWith('admin', 'test-admin-password')
-        expect(info).toHaveBeenCalledWith('Deleted Harbor user alice')
-        expect(info).toHaveBeenCalledWith('Deleted Harbor user bob')
-      })
-
-      it('never deletes the built-in admin, whether matched by id or by name', async () => {
-        mockHarborClient.listUsers.mockResolvedValue([
-          { userId: 1, username: 'renamed-admin', email: 'a@example.com' },
-          { userId: 9, username: 'Admin', email: 'b@example.com' },
-        ])
-        const otomi = await getHarborTestStack()
-
-        const { results } = await otomi.deleteHarborUsers()
-
-        expect(results).toEqual([])
-        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
-      })
-
-      it('lists the username and email of each user without deleting anything on a dry run', async () => {
-        const otomi = await getHarborTestStack()
-
-        const response = await otomi.deleteHarborUsers(true)
-
-        expect(response).toEqual({
-          dryRun: true,
-          results: [
-            { username: 'alice', email: 'alice@example.com', status: 'dry-run' },
-            { username: 'bob', email: 'bob@example.com', status: 'dry-run' },
-          ],
-        })
-        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
-      })
-
-      it('reports a failing user with its error and continues with the rest', async () => {
-        mockHarborClient.deleteUser.mockRejectedValueOnce(new Error('harbor down'))
-        const otomi = await getHarborTestStack()
-
-        const { results } = await otomi.deleteHarborUsers()
-
-        expect(results).toEqual([
-          { username: 'alice', email: 'alice@example.com', status: 'failed', error: 'harbor down' },
-          { username: 'bob', email: 'bob@example.com', status: 'deleted' },
-        ])
-      })
-
-      it('fails instead of reporting an empty result when Harbor users cannot be listed', async () => {
-        mockHarborClient.listUsers.mockRejectedValue(new Error('harbor unreachable'))
-        const otomi = await getHarborTestStack()
-
-        await expect(otomi.deleteHarborUsers()).rejects.toThrow('harbor unreachable')
-      })
-
-      it('returns 400 and does nothing when Harbor is disabled', async () => {
-        appValues.harbor = { enabled: false }
-        const otomi = await getHarborTestStack()
-
-        await expect(otomi.deleteHarborUsers()).rejects.toMatchObject({ code: 400 })
-        expect(mockCreateHarborAdminClient).not.toHaveBeenCalled()
-        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
-      })
-
-      it('returns 503 and does nothing when Harbor is not healthy', async () => {
-        mockHarborClient.isHealthy.mockResolvedValue(false)
-        const otomi = await getHarborTestStack()
-
-        await expect(otomi.deleteHarborUsers()).rejects.toMatchObject({ code: 503 })
-        expect(mockHarborClient.listUsers).not.toHaveBeenCalled()
-        expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
-      })
-    })
-
-    it('getUser reads the record back from Dex', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'uuid-1', groups: ['platform-admin', 'team-blue'] }),
+    it('never deletes the built-in accounts, regardless of case', async () => {
+      mockGiteaClient.listUsers.mockResolvedValue([
+        { username: 'Admin', email: 'a@example.com' },
+        { username: 'OTOMI-ADMIN', email: 'b@example.com' },
       ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
+      const otomi = await getGiteaTestStack()
 
-      const user = await otomi.getUser('uuid-1', sessionUserArg)
+      const { results } = await otomi.deleteGiteaUsers()
 
-      expect(user).toMatchObject({
-        id: 'uuid-1',
-        email: 'existing@example.com',
-        isPlatformAdmin: true,
-        isTeamAdmin: false,
-        teams: ['blue'],
-      })
+      expect(results).toEqual([])
+      expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
     })
 
-    it('getAllUsers reads the full list back from Dex', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'uuid-1', email: 'a@example.com', groups: ['team-blue'] }),
-        dexPassword({ userId: 'uuid-2', email: 'b@example.com', groups: ['platform-admin'] }),
+    it('never deletes the organization service accounts created by the Gitea operator', async () => {
+      mockGiteaClient.listUsers.mockResolvedValue([
+        { username: 'organization-team-demo', email: 'team-demo@mail.com' },
+        { username: 'organization-otomi', email: 'otomi@mail.com' },
+        { username: 'alice', email: 'alice@example.com' },
       ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
+      const otomi = await getGiteaTestStack()
 
-      const users = await otomi.getAllUsers(sessionUserArg)
+      const { results } = await otomi.deleteGiteaUsers()
 
-      expect(users).toHaveLength(2)
-      expect(users.map((u) => u.email)).toEqual(['a@example.com', 'b@example.com'])
+      expect(results.map((result) => result.username)).toEqual(['alice'])
+      expect(mockGiteaClient.deleteUser.mock.calls).toEqual([['alice']])
     })
 
-    // In-memory Dex whose UpdatePassword replaces groups after a delay, like the real API, so an
-    // unlocked read-modify-write would let concurrent writers overwrite each other.
-    function useInMemoryDex(records: ReturnType<typeof dexPassword>[]) {
-      const store = new Map(records.map((r) => [r.email, { ...r }]))
-      mockListDexPasswords.mockImplementation(async () => [...store.values()].map((r) => ({ ...r })))
-      mockUpdateDexPassword.mockImplementation(async ({ email, newGroups }) => {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        if (newGroups) store.get(email)!.groups = newGroups
+    it('never deletes the account it authenticates with when a custom admin username is configured', async () => {
+      appValues.gitea = { adminUsername: 'custom-admin' }
+      mockGiteaClient.listUsers.mockResolvedValue([{ username: 'custom-admin', email: 'c@example.com' }])
+      const otomi = await getGiteaTestStack()
+
+      const { results } = await otomi.deleteGiteaUsers()
+
+      expect(results).toEqual([])
+      expect(mockCreateGiteaAdminClient).toHaveBeenCalledWith('custom-admin', 'test-admin-password')
+    })
+
+    it('lists users and their personal repos without deleting anything on a dry run', async () => {
+      const otomi = await getGiteaTestStack()
+
+      const response = await otomi.deleteGiteaUsers(true)
+
+      expect(response).toEqual({
+        dryRun: true,
+        results: [
+          { username: 'alice', email: 'alice@example.com', repos: ['alice/notes'], status: 'dry-run' },
+          { username: 'bob', email: 'bob@example.com', repos: [], status: 'dry-run' },
+        ],
       })
-      return store
+      expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
+    })
+
+    it('reports a failing user with its error and continues with the rest', async () => {
+      mockGiteaClient.deleteUser.mockRejectedValueOnce(new Error('gitea down'))
+      const otomi = await getGiteaTestStack()
+
+      const { results } = await otomi.deleteGiteaUsers()
+
+      expect(results).toEqual([
+        { username: 'alice', email: 'alice@example.com', status: 'failed', error: 'gitea down' },
+        { username: 'bob', email: 'bob@example.com', repos: [], status: 'deleted' },
+      ])
+    })
+
+    it('fails instead of reporting an empty result when Gitea users cannot be listed', async () => {
+      mockGiteaClient.listUsers.mockRejectedValue(new Error('gitea unreachable'))
+      const otomi = await getGiteaTestStack()
+
+      await expect(otomi.deleteGiteaUsers()).rejects.toThrow('gitea unreachable')
+    })
+
+    it('returns 400 and does nothing when Gitea is disabled', async () => {
+      appValues.gitea = { enabled: false }
+      const otomi = await getGiteaTestStack()
+
+      await expect(otomi.deleteGiteaUsers()).rejects.toMatchObject({ code: 400 })
+      expect(mockCreateGiteaAdminClient).not.toHaveBeenCalled()
+      expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
+    })
+
+    it('returns 503 and does nothing when Gitea is not healthy', async () => {
+      mockGiteaClient.isHealthy.mockResolvedValue(false)
+      const otomi = await getGiteaTestStack()
+
+      await expect(otomi.deleteGiteaUsers()).rejects.toMatchObject({ code: 503 })
+      expect(mockGiteaClient.listUsers).not.toHaveBeenCalled()
+      expect(mockGiteaClient.deleteUser).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('deleteHarborUsers', () => {
+    const appValues: Record<string, Record<string, unknown>> = {}
+
+    async function getHarborTestStack(): Promise<OtomiStack> {
+      const otomi = await getTestStack()
+      jest
+        .spyOn(otomi, 'getApp')
+        .mockImplementation((id: string) => ({ id, values: { enabled: true, ...appValues[id] } }) as any)
+      return otomi
     }
 
-    it('a concurrent editUser role change is not overwritten by deleteAplTeam', async () => {
-      const store = useInMemoryDex([
-        dexPassword({ userId: 'uuid-1', email: 'a@example.com', groups: ['team-blue', 'team-red'] }),
+    beforeEach(() => {
+      mockHarborClient.listUsers.mockResolvedValue([
+        { userId: 1, username: 'admin', email: 'admin@example.com' },
+        { userId: 3, username: 'alice', email: 'alice@example.com' },
+        { userId: 4, username: 'bob', email: 'bob@example.com' },
       ])
-      const otomi = await getTestStack()
-      createTestTeam(otomi, 'blue')
-      createTestTeam(otomi, 'red')
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
-
-      await Promise.all([
-        new Teams(fakeValues(otomi.fileStore).values).delete('editor@test', 'blue'),
-        otomi.editUser('uuid-1', { isTeamAdmin: true } as User, sessionUserArg),
-      ])
-
-      expect(store.get('a@example.com')!.groups).toEqual(['team-admin', 'team-red'])
+      mockHarborClient.deleteUser.mockResolvedValue(undefined)
+      mockHarborClient.isHealthy.mockResolvedValue(true)
     })
 
-    it('editUser looks the record up in Dex, sends newGroups, and writes nothing to Git', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'uuid-2', email: 'legacy@example.com', groups: [] }),
-      ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
-
-      const user = await otomi.editUser('uuid-2', { isTeamAdmin: true } as User, sessionUserArg)
-
-      expect(mockUpdateDexPassword).toHaveBeenCalledTimes(1)
-      const call = mockUpdateDexPassword.mock.calls[0][0]
-      expect(call.email).toEqual('legacy@example.com')
-      expect(call.newHash).toBeUndefined()
-      expect(call.newGroups).toEqual(['team-admin'])
-      expect(user.isTeamAdmin).toBe(true)
-
-      expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
-      expect(otomi.doDeployment).not.toHaveBeenCalled()
+    afterEach(() => {
+      Object.keys(appValues).forEach((id) => delete appValues[id])
+      jest.restoreAllMocks()
+      mockHarborClient.listUsers.mockReset()
+      mockHarborClient.deleteUser.mockReset()
+      mockHarborClient.isHealthy.mockReset()
+      mockCreateHarborAdminClient.mockClear()
     })
 
-    it('editUser recomputes the hash and sends it as newHash when a new initialPassword is supplied, in dex mode', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'uuid-5', email: 'changing@example.com', groups: [] }),
-      ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
+    it('deletes every user except admin, logs each one and reports the result per user', async () => {
+      const info = jest.spyOn(console, 'info').mockImplementation(() => undefined)
+      const otomi = await getHarborTestStack()
 
-      await otomi.editUser('uuid-5', { initialPassword: 'brand-new-plaintext' } as User, sessionUserArg)
+      const response = await otomi.deleteHarborUsers()
 
-      expect(mockUpdateDexPassword).toHaveBeenCalledTimes(1)
-      const call = mockUpdateDexPassword.mock.calls[0][0]
-      expect(call.email).toEqual('changing@example.com')
-      expect(typeof call.newHash).toEqual('string')
-      expect(call.newHash.length).toBeGreaterThan(0)
-    })
-
-    it("editUser preserves an existing user's privileges on a password-only reset, in dex mode", async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({
-          userId: 'uuid-priv',
-          email: 'privileged@example.com',
-          groups: ['platform-admin', 'team-admin'],
-        }),
-      ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
-
-      await otomi.editUser('uuid-priv', { initialPassword: 'brand-new-plaintext' } as User, sessionUserArg)
-
-      expect(mockUpdateDexPassword).toHaveBeenCalledWith(
-        expect.objectContaining({
-          email: 'privileged@example.com',
-          newGroups: expect.arrayContaining(['platform-admin', 'team-admin']),
-        }),
-      )
-      const call = mockUpdateDexPassword.mock.calls[0][0]
-      expect(call.newGroups).toHaveLength(2)
-    })
-
-    it('editUser rejects an attempted email change in dex mode without calling Dex', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'uuid-6', email: 'original@example.com', groups: [] }),
-      ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
-
-      await expect(
-        otomi.editUser('uuid-6', { email: 'changed@example.com' } as User, sessionUserArg),
-      ).rejects.toMatchObject({ code: 400 })
-
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('editUser accepts an unchanged email in dex mode', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'uuid-6', email: 'original@example.com', groups: [] }),
-      ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
-
-      const user = await otomi.editUser('uuid-6', { email: 'original@example.com' } as User, sessionUserArg)
-
-      expect(user.email).toEqual('original@example.com')
-      expect(mockUpdateDexPassword).toHaveBeenCalledWith(expect.objectContaining({ email: 'original@example.com' }))
-    })
-
-    it('editUser rejects a too-short initialPassword in dex mode without calling Dex', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'uuid-7', email: 'shortpw@example.com', groups: [] }),
-      ])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as unknown as SessionUser
-
-      await expect(
-        otomi.editUser('uuid-7', { initialPassword: 'short' } as User, sessionUserArg),
-      ).rejects.toMatchObject({ code: 400 })
-
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('editTeamUsers looks users up in Dex, calls Dex UpdatePassword with the new groups, and writes nothing to Git', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-1', groups: ['team-blue'] })])
-      const otomi = await getTestStack()
-      createTestTeam(otomi, 'blue')
-      createTestTeam(otomi, 'red')
-      const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
-
-      const result = await otomi.editTeamUsers([{ id: 'uuid-1', teams: ['blue', 'red'] }], sessionUserArg)
-
-      expect(mockUpdateDexPassword).toHaveBeenCalledWith(
-        expect.objectContaining({ email: 'existing@example.com', newGroups: ['team-blue', 'team-red'] }),
-      )
-      expect(result).toEqual([{ id: 'uuid-1', teams: ['blue', 'red'] }])
-      expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
-      expect(otomi.doDeployments).not.toHaveBeenCalled()
-    })
-
-    it('editTeamUsers skips unchanged static and team-admin records in a full directory batch', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({
-          userId: 'platform-admin',
-          email: 'platform-admin@example.com',
-          groups: ['platform-admin', 'admin'],
-        }),
-        dexPassword({ userId: 'team-admin', email: 'team-admin@example.com', groups: ['team-admin', 'team-blue'] }),
-        dexPassword({ userId: 'other-user', email: 'other@example.com', groups: ['team-red'] }),
-      ])
-      mockUpdateDexPassword.mockImplementation(async ({ email }) => {
-        if (email === 'platform-admin@example.com')
-          throw new Error('static passwords: read-only cannot update password')
+      expect(response).toEqual({
+        dryRun: false,
+        results: [
+          { username: 'alice', email: 'alice@example.com', status: 'deleted' },
+          { username: 'bob', email: 'bob@example.com', status: 'deleted' },
+        ],
       })
-      const otomi = await getTestStack()
-      createTestTeam(otomi, 'blue')
-      createTestTeam(otomi, 'red')
-      const sessionUserArg = {
-        isPlatformAdmin: false,
-        isTeamAdmin: true,
-        email: 'team-admin@example.com',
-        teams: ['blue'],
-      } as SessionUser
-      const data = [
-        { id: 'platform-admin', teams: [] },
-        { id: 'team-admin', teams: ['blue'] },
-        { id: 'other-user', teams: ['red', 'blue'] },
-      ]
-
-      await expect(otomi.editTeamUsers(data, sessionUserArg)).resolves.toEqual(data)
-
-      expect(mockUpdateDexPassword).toHaveBeenCalledTimes(1)
-      expect(mockUpdateDexPassword).toHaveBeenCalledWith({
-        email: 'other@example.com',
-        newGroups: ['team-red', 'team-blue'],
-      })
-      expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
+      expect(mockHarborClient.deleteUser.mock.calls).toEqual([[3], [4]])
+      expect(mockCreateHarborAdminClient).toHaveBeenCalledWith('admin', 'test-admin-password')
+      expect(info).toHaveBeenCalledWith('Deleted Harbor user alice')
+      expect(info).toHaveBeenCalledWith('Deleted Harbor user bob')
     })
 
-    it('editTeamUsers treats reordered memberships as unchanged', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-red', 'team-blue'] })])
-      const otomi = await getTestStack()
-      createTestTeam(otomi, 'blue')
-      createTestTeam(otomi, 'red')
-      const sessionUserArg = { isPlatformAdmin: true } as SessionUser
-      const data = [{ id: 'uuid-1', teams: ['blue', 'red'] }]
-
-      await expect(otomi.editTeamUsers(data, sessionUserArg)).resolves.toEqual(data)
-
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('editTeamUsers clears memberships while preserving the team-admin role', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ groups: ['team-admin', 'team-blue'] })])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true } as SessionUser
-
-      await expect(otomi.editTeamUsers([{ id: 'uuid-1', teams: [] }], sessionUserArg)).resolves.toEqual([
-        { id: 'uuid-1', teams: [] },
+    it('never deletes the built-in admin, whether matched by id or by name', async () => {
+      mockHarborClient.listUsers.mockResolvedValue([
+        { userId: 1, username: 'renamed-admin', email: 'a@example.com' },
+        { userId: 9, username: 'Admin', email: 'b@example.com' },
       ])
+      const otomi = await getHarborTestStack()
 
-      expect(mockUpdateDexPassword).toHaveBeenCalledWith({
-        email: 'existing@example.com',
-        newGroups: ['team-admin'],
+      const { results } = await otomi.deleteHarborUsers()
+
+      expect(results).toEqual([])
+      expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
+    })
+
+    it('lists the username and email of each user without deleting anything on a dry run', async () => {
+      const otomi = await getHarborTestStack()
+
+      const response = await otomi.deleteHarborUsers(true)
+
+      expect(response).toEqual({
+        dryRun: true,
+        results: [
+          { username: 'alice', email: 'alice@example.com', status: 'dry-run' },
+          { username: 'bob', email: 'bob@example.com', status: 'dry-run' },
+        ],
       })
+      expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
     })
 
-    it('editTeamUsers rejects a request that omits teams instead of wiping all groups in Dex', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-1', groups: ['team-blue'] })])
-      const otomi = await getTestStack()
-      const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
+    it('reports a failing user with its error and continues with the rest', async () => {
+      mockHarborClient.deleteUser.mockRejectedValueOnce(new Error('harbor down'))
+      const otomi = await getHarborTestStack()
 
-      await expect(
-        otomi.editTeamUsers([{ id: 'uuid-1' } as Pick<User, 'id' | 'teams'>], sessionUserArg),
-      ).rejects.toMatchObject({ code: 400 })
+      const { results } = await otomi.deleteHarborUsers()
 
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('editTeamUsers rejects a request naming a team that does not exist instead of persisting it as a Dex group', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-1', groups: ['team-blue'] })])
-      const otomi = await getTestStack()
-      createTestTeam(otomi, 'blue')
-      const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
-
-      await expect(
-        otomi.editTeamUsers([{ id: 'uuid-1', teams: ['blue', 'does-not-exist'] }], sessionUserArg),
-      ).rejects.toMatchObject({ code: 404 })
-
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('editTeamUsers rejects and writes nothing to Git when a Dex call fails partway through a batch', async () => {
-      mockListDexPasswords.mockResolvedValue([
-        dexPassword({ userId: 'user-a', email: 'user-a@example.com', groups: ['team-blue'] }),
-        dexPassword({ userId: 'user-b', email: 'user-b@example.com', groups: ['team-blue'] }),
+      expect(results).toEqual([
+        { username: 'alice', email: 'alice@example.com', status: 'failed', error: 'harbor down' },
+        { username: 'bob', email: 'bob@example.com', status: 'deleted' },
       ])
-      mockUpdateDexPassword.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack()
-      createTestTeam(otomi, 'blue')
-      createTestTeam(otomi, 'red')
-      const sessionUserArg = { isPlatformAdmin: true, isTeamAdmin: false, teams: [] } as unknown as SessionUser
-
-      await expect(
-        otomi.editTeamUsers(
-          [
-            { id: 'user-a', teams: ['blue', 'red'] },
-            { id: 'user-b', teams: ['blue', 'red'] },
-          ],
-          sessionUserArg,
-        ),
-      ).rejects.toThrow()
-
-      expect(mockUpdateDexPassword).toHaveBeenCalledTimes(2)
-      expect(otomi.git.writeTextFile).not.toHaveBeenCalled()
-      expect(otomi.doDeployments).not.toHaveBeenCalled()
     })
 
-    it('deleteUser looks the record up in Dex, calls Dex DeletePassword, and removes nothing from Git', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-3', email: 'todelete@example.com' })])
-      const otomi = await getTestStack()
+    it('fails instead of reporting an empty result when Harbor users cannot be listed', async () => {
+      mockHarborClient.listUsers.mockRejectedValue(new Error('harbor unreachable'))
+      const otomi = await getHarborTestStack()
 
-      await otomi.deleteUser('uuid-3')
-
-      expect(mockDeleteDexPassword).toHaveBeenCalledWith('todelete@example.com')
-      expect(otomi.git.removeFile).not.toHaveBeenCalled()
+      await expect(otomi.deleteHarborUsers()).rejects.toThrow('harbor unreachable')
     })
 
-    it('deleteUser purges the Dex identity (session/token cascade) before deleting the password', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-5', email: 'loggedin@example.com' })])
-      mockListUserIdentitiesByUserId.mockResolvedValueOnce([{ userId: 'uuid-5', connectorId: 'local' }])
-      const otomi = await getTestStack()
+    it('returns 400 and does nothing when Harbor is disabled', async () => {
+      appValues.harbor = { enabled: false }
+      const otomi = await getHarborTestStack()
 
-      await otomi.deleteUser('uuid-5')
-
-      expect(mockListUserIdentitiesByUserId).toHaveBeenCalledWith('uuid-5')
-      expect(mockDeleteDexUserIdentity).toHaveBeenCalledWith('uuid-5', 'local')
-      expect(mockDeleteDexPassword).toHaveBeenCalledWith('loggedin@example.com')
+      await expect(otomi.deleteHarborUsers()).rejects.toMatchObject({ code: 400 })
+      expect(mockCreateHarborAdminClient).not.toHaveBeenCalled()
+      expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
     })
 
-    it('deleteUser resumes purging remaining identities when a prior partial purge already deleted the password', async () => {
-      // Simulates a retry after DeleteUserIdentity's cascade already removed the password
-      // record on a previous attempt, before a later identity's deletion failed.
-      mockListDexPasswords.mockResolvedValue([])
-      mockListUserIdentitiesByUserId.mockResolvedValueOnce([
-        { userId: 'uuid-6', connectorId: 'google', email: 'resumed@example.com' },
-      ])
-      const otomi = await getTestStack()
+    it('returns 503 and does nothing when Harbor is not healthy', async () => {
+      mockHarborClient.isHealthy.mockResolvedValue(false)
+      const otomi = await getHarborTestStack()
 
-      await otomi.deleteUser('uuid-6')
-
-      expect(mockDeleteDexUserIdentity).toHaveBeenCalledWith('uuid-6', 'google')
-      expect(mockDeleteDexPassword).toHaveBeenCalledWith('resumed@example.com')
-    })
-
-    it('deleteUser is a no-op when neither a password nor an identity remains (already fully purged)', async () => {
-      mockListDexPasswords.mockResolvedValue([])
-      mockListUserIdentitiesByUserId.mockResolvedValueOnce([])
-      const otomi = await getTestStack()
-
-      await expect(otomi.deleteUser('uuid-7')).rejects.toMatchObject({ code: 404 })
-
-      expect(mockDeleteDexUserIdentity).not.toHaveBeenCalled()
-      expect(mockDeleteDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('deleteUser aborts and calls nothing else when Dex provisioning fails', async () => {
-      mockListDexPasswords.mockResolvedValue([dexPassword({ userId: 'uuid-4', email: 'todelete-fail@example.com' })])
-      mockDeleteDexPassword.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack()
-
-      await expect(otomi.deleteUser('uuid-4')).rejects.toThrow()
-
-      expect(otomi.git.removeFile).not.toHaveBeenCalled()
-    })
-
-    // Dex's `sub` claim is base64(protobuf) of { user_id, conn_id }.
-    const localUser: SessionUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-    const externalUser: SessionUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISDGV4dGVybmFsLWlkcA' }
-
-    it('logout calls Dex TerminateSessionsByUser with the decoded raw Dex user id', async () => {
-      // Dex's `sub` claim is base64(protobuf) of { user_id: 'session-user', conn_id: 'local' }.
-      const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      const otomi = await getTestStack()
-
-      await otomi.logout(dexUser)
-
-      expect(mockTerminateSessionsByUser).toHaveBeenCalledWith('session-user')
-    })
-
-    it('logout resolves even when Dex TerminateSessionsByUser fails', async () => {
-      const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      mockTerminateSessionsByUser.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack()
-
-      await expect(otomi.logout(dexUser)).resolves.toBeUndefined()
-      expect(mockTerminateSessionsByUser).toHaveBeenCalledWith('session-user')
-    })
-
-    it('resetOwnPassword updates the password, revokes existing Dex sessions, and leaves groups untouched when the current password verifies', async () => {
-      // Dex's `sub` claim is base64(protobuf) of { user_id: 'session-user', conn_id: 'local' }.
-      const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      const otomi = await getTestStack()
-
-      await otomi.resetOwnPassword(dexUser, 'correct-current-pw', 'brand-new-password')
-
-      expect(mockVerifyDexPassword).toHaveBeenCalledWith(dexUser.email, 'correct-current-pw')
-      const call = mockUpdateDexPassword.mock.calls[0][0]
-      expect(call).toMatchObject({ email: dexUser.email })
-      expect(call).not.toHaveProperty('newGroups')
-      expect(mockTerminateSessionsByUser).toHaveBeenCalledWith('session-user')
-    })
-
-    it('resetOwnPassword revokes sessions before writing the new hash, so a failed update never leaves the old password replaced with sessions still alive', async () => {
-      const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      const otomi = await getTestStack()
-      const callOrder: string[] = []
-      mockTerminateSessionsByUser.mockImplementationOnce(async () => {
-        callOrder.push('terminate')
-        return 0
-      })
-      mockUpdateDexPassword.mockImplementationOnce(async () => {
-        callOrder.push('update')
-      })
-
-      await otomi.resetOwnPassword(dexUser, 'correct-current-pw', 'brand-new-password')
-
-      expect(callOrder).toEqual(['terminate', 'update'])
-    })
-
-    it('resetOwnPassword leaves the password unchanged when session revocation fails, so a retry with the same current password is safe', async () => {
-      const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
-      mockTerminateSessionsByUser.mockRejectedValueOnce(new Error('dex unavailable'))
-      const otomi = await getTestStack()
-
-      await expect(otomi.resetOwnPassword(dexUser, 'correct-current-pw', 'brand-new-password')).rejects.toThrow()
-
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('resetOwnPassword rejects with 401 and applies no change when the current password is wrong', async () => {
-      mockVerifyDexPassword.mockResolvedValueOnce(false)
-      const otomi = await getTestStack()
-
-      await expect(otomi.resetOwnPassword(localUser, 'wrong-pw', 'brand-new-password')).rejects.toMatchObject({
-        code: 400,
-      })
-
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('resetOwnPassword rejects a new password identical to the current one, before verifying it or touching Dex', async () => {
-      const otomi = await getTestStack()
-
-      await expect(otomi.resetOwnPassword(localUser, 'same-password', 'same-password')).rejects.toThrow()
-
-      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
-      expect(mockTerminateSessionsByUser).not.toHaveBeenCalled()
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('resetOwnPassword rejects a new password shorter than 8 characters before verifying the current one', async () => {
-      const otomi = await getTestStack()
-
-      await expect(otomi.resetOwnPassword(localUser, 'correct-current-pw', 'short')).rejects.toThrow()
-
-      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('resetOwnPassword rejects a new password over 72 bytes before verifying the current one', async () => {
-      const otomi = await getTestStack()
-
-      await expect(otomi.resetOwnPassword(localUser, 'correct-current-pw', 'a'.repeat(73))).rejects.toThrow()
-
-      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
-    })
-
-    it('resetOwnPassword rejects a user from an external IdP without touching Dex', async () => {
-      const otomi = await getTestStack()
-
-      await expect(
-        otomi.resetOwnPassword(externalUser, 'correct-current-pw', 'brand-new-password'),
-      ).rejects.toMatchObject({ code: 403 })
-
-      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
-      expect(mockTerminateSessionsByUser).not.toHaveBeenCalled()
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
-    })
-
-    it.each([
-      ['a local user', localUser, true],
-      ['a user from an external IdP', externalUser, false],
-      ['the default platform admin', { ...platformAdminSession, sub: localUser.sub }, false],
-    ])('getSession sets canResetPassword for %s', async (_case, user, expected) => {
-      const otomi = await getTestStack()
-      const { getSessionStack } = require('src/middleware')
-      jest.mocked(getSessionStack).mockResolvedValue(otomi)
-      jest.spyOn(otomi as any, 'getObjStorageRegions').mockResolvedValue([])
-
-      expect((await otomi.getSession(user)).canResetPassword).toBe(expected)
-    })
-
-    it('resetOwnPassword rejects for the default platform admin, whose password is a Dex staticPassword, not a storage record', async () => {
-      const otomi = await getTestStack()
-
-      await expect(otomi.resetOwnPassword(platformAdminSession, 'current-pw', 'brand-new-password')).rejects.toThrow()
-
-      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
-      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
+      await expect(otomi.deleteHarborUsers()).rejects.toMatchObject({ code: 503 })
+      expect(mockHarborClient.listUsers).not.toHaveBeenCalled()
+      expect(mockHarborClient.deleteUser).not.toHaveBeenCalled()
     })
   })
 })

@@ -23,6 +23,7 @@ import { SealedSecrets } from './sealedsecrets'
 import { serviceRules } from './services'
 import { TeamResource, TeamResources } from './team-resources'
 import { Teams } from './teams'
+import { Users } from './users'
 import { Workloads } from './workloads'
 
 export interface Resources {
@@ -33,6 +34,7 @@ export interface Resources {
   policies: TeamResource<AplPolicyRequest, AplPolicyResponse>
   sealedSecrets: TeamResource<SealedSecretManifestRequest, SealedSecretManifestResponse>
   teams: Teams
+  users: Users
   workloads: TeamResource<AplWorkloadRequest, AplWorkloadResponse>
 }
 
@@ -50,6 +52,7 @@ export function createResources(values: ValuesRepository): Resources {
     policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
     sealedSecrets: new SealedSecrets(values),
     teams: new Teams(values),
+    users: new Users(values),
     workloads: new Workloads(values),
   }
 }
