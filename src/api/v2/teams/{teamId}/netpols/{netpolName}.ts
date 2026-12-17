@@ -24,7 +24,7 @@ export const getAplNetpol = (req: OpenApiRequestExt, res: Response): void => {
 export const editAplNetpol = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, netpolName } = req.params
   debug(`editNetpol(${netpolName})`)
-  const data = await resources(req).netpols.replace(req.user, teamId, netpolName, req.body as AplNetpolRequest)
+  const data = await resources(req).netpols.replace(req.user.email, teamId, netpolName, req.body as AplNetpolRequest)
   res.json(ensureStatus(data))
 }
 
@@ -36,7 +36,7 @@ export const patchAplNetpol = async (req: OpenApiRequestExt, res: Response): Pro
   const { teamId, netpolName } = req.params
   debug(`editNetpol(${netpolName}, patch)`)
   const data = await resources(req).netpols.patch(
-    req.user,
+    req.user.email,
     teamId,
     netpolName,
     req.body as DeepPartial<AplNetpolRequest>,
@@ -51,6 +51,6 @@ export const patchAplNetpol = async (req: OpenApiRequestExt, res: Response): Pro
 export const deleteAplNetpol = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, netpolName } = req.params
   debug(`deleteNetpol(${netpolName})`)
-  await resources(req).netpols.delete(req.user, teamId, netpolName)
+  await resources(req).netpols.delete(req.user.email, teamId, netpolName)
   res.status(200).end()
 }

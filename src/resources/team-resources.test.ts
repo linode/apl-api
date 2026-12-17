@@ -1,10 +1,11 @@
 import { AlreadyExists, NotExistError, ValidationError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
-import { AplNetpolRequest, AplNetpolResponse, AplTeamObject, SessionUser } from 'src/otomi-models'
+import { AplKind, AplNetpolRequest, AplNetpolResponse, AplTeamObject } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
+import { netpolRules } from './netpols'
 import { TeamResources } from './team-resources'
 
-const user = { email: 'editor@test' } as SessionUser
+const user = 'editor@test'
 
 function netpol(name: string, spec: Record<string, any>): AplTeamObject {
   return { kind: 'AplTeamNetworkControl', metadata: { name, labels: { 'apl.io/teamId': 'demo' } }, spec, status: {} }
@@ -12,17 +13,17 @@ function netpol(name: string, spec: Record<string, any>): AplTeamObject {
 
 /** Reads from a FileStore and records what each commitAndPush would write, without git. */
 function fakeValues(fileStore: FileStore) {
-  const commits: { editor: string; written: AplTeamObject[]; deleted: string[] }[] = []
+  const commits: { editor: string; written: AplTeamObject[]; deleted: string[][] }[] = []
   const hooks = { worktreeCreated: () => {} }
   const values = {
     getTeamResource: (kind, teamId, name) => fileStore.getTeamResource(kind, teamId, name),
     getTeamResources: (kind, teamId) => Array.from(fileStore.getTeamResourcesByKindAndTeamId(kind, teamId).values()),
     getAllTeamResources: (kind) => Array.from(fileStore.getAllTeamResourcesByKind(kind).values()),
     commitAndPush: async (editor, write) => {
-      const commit = { editor, written: [] as AplTeamObject[], deleted: [] as string[] }
+      const commit = { editor, written: [] as AplTeamObject[], deleted: [] as string[][] }
       const worktree = {
         write: async (resource: AplTeamObject) => void commit.written.push(resource),
-        delete: async (filePath: string) => void commit.deleted.push(filePath),
+        delete: async (kind: AplKind, teamId: string, name: string) => void commit.deleted.push([kind, teamId, name]),
       }
       hooks.worktreeCreated()
       const result = await write(worktree)
@@ -44,7 +45,7 @@ describe('TeamResources', () => {
     fileStore.setTeamResource(netpol('existing', { ruleType: { type: 'ingress', ingress: { mode: 'AllowAll' } } }))
     const fake = fakeValues(fileStore)
     ;({ commits, hooks } = fake)
-    netpols = new TeamResources(fake.values, 'AplTeamNetworkControl', 'Network policy', { minNameLength: 2 })
+    netpols = new TeamResources(fake.values, 'AplTeamNetworkControl', 'Network policy', netpolRules)
   })
 
   it('lists the resources of one team and of all teams', () => {
@@ -77,10 +78,25 @@ describe('TeamResources', () => {
     expect(commits).toHaveLength(0)
   })
 
-  it('accepts a short name when the resource sets no minimum', async () => {
+  it('accepts a short name when the resource has no rules', async () => {
     const anyName = new TeamResources(fakeValues(fileStore).values, 'AplTeamWorkload', 'Workload')
 
     await expect(anyName.create(user, 'demo', netpol('x', {}) as AplNetpolRequest)).resolves.toBeDefined()
+  })
+
+  it('runs the change rule on a put and a patch without committing when it rejects', async () => {
+    const fake = fakeValues(fileStore)
+    const frozen = new TeamResources(fake.values, 'AplTeamNetworkControl', 'Network policy', {
+      checkChange: (name) => {
+        throw new ValidationError(`${name} is frozen`)
+      },
+    })
+
+    await expect(frozen.replace(user, 'demo', 'existing', netpol('existing', {}) as AplNetpolRequest)).rejects.toThrow(
+      'existing is frozen',
+    )
+    await expect(frozen.patch(user, 'demo', 'existing', {})).rejects.toThrow('existing is frozen')
+    expect(fake.commits).toHaveLength(0)
   })
 
   it('checks the name against Root after the worktree exists', async () => {
@@ -102,9 +118,9 @@ describe('TeamResources', () => {
     expect(patched.spec).toEqual({ ruleType: { type: 'ingress', ingress: { ...ingress, mode: 'AllowAll' } } })
   })
 
-  it('deletes the file of the resource', async () => {
+  it('deletes the resource', async () => {
     await netpols.delete(user, 'demo', 'existing')
 
-    expect(commits[0].deleted).toEqual(['env/teams/demo/netpols/existing.yaml'])
+    expect(commits[0].deleted).toEqual([['AplTeamNetworkControl', 'demo', 'existing']])
   })
 })

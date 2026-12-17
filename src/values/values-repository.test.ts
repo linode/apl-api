@@ -21,7 +21,7 @@ function fakeWorktree(save: jest.Mock) {
     git: { path: '/tmp/otomi/values/worktree', save },
     changes,
     write: async (resource: AplTeamObject) => void changes.set(netpolPath, resource),
-    delete: async (filePath: string) => void changes.set(filePath, undefined),
+    delete: async () => void changes.set(netpolPath, undefined),
   }
 }
 
@@ -62,7 +62,7 @@ describe('ValuesRepository.commitAndPush', () => {
   it('removes a deleted file from Root', async () => {
     root.fileStore.set(netpolPath, netpol)
 
-    await values.commitAndPush('editor@test', (worktree) => worktree.delete(netpolPath))
+    await values.commitAndPush('editor@test', (worktree) => worktree.delete('AplTeamNetworkControl', 'demo', 'web'))
 
     expect(root.fileStore.get(netpolPath)).toBeUndefined()
   })

@@ -23,6 +23,6 @@ export const getTeamAplNetpols = (req: OpenApiRequestExt, res: Response): void =
 export const createAplNetpol = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug(`createNetpol(${teamId}, ...)`)
-  const v = await resources(req).netpols.create(req.user, teamId, req.body as AplNetpolRequest)
+  const v = await resources(req).netpols.create(req.user.email, teamId, req.body as AplNetpolRequest)
   res.json(v)
 }

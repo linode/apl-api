@@ -1,6 +1,5 @@
 import { cloneDeep, merge } from 'lodash'
-import { AlreadyExists, NotExistError, ValidationError } from 'src/error'
-import { getResourceFilePath } from 'src/fileStore/file-map'
+import { AlreadyExists, NotExistError } from 'src/error'
 import {
   AplKind,
   AplRequestObject,
@@ -8,19 +7,24 @@ import {
   AplTeamObject,
   buildTeamObject,
   DeepPartial,
-  SessionUser,
   toTeamObject,
 } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
 import { WorktreeWriter } from 'src/values/worktree'
 
-/** The steps every Team Resource shares. Resources with extra rules wrap one; see docs/adr/0004. */
+/** The business rules of one resource type. Each check throws to reject the write. */
+export interface TeamResourceRules<Request> {
+  checkNew?(request: Request): void
+  checkChange?(name: string): void
+}
+
+/** The steps every Team Resource shares. A resource's own rules come in as TeamResourceRules; see docs/adr/0004. */
 export class TeamResources<Request extends AplRequestObject, Response extends AplResponseObject> {
   constructor(
     private values: ValuesRepository,
     private kind: AplKind,
     private label: string,
-    private options: { minNameLength?: number } = {},
+    private rules: TeamResourceRules<Request> = {},
   ) {}
 
   listForTeam(teamId: string): Response[] {
@@ -37,51 +41,46 @@ export class TeamResources<Request extends AplRequestObject, Response extends Ap
     return resource as Response
   }
 
-  assertNew(teamId: string, name: string): void {
-    if (this.values.getTeamResource(this.kind, teamId, name))
-      throw new AlreadyExists(`${this.label} name already exists`)
-  }
-
   /** Checks run inside the callback, so they see every change the worktree is based on. */
-  async create(user: SessionUser, teamId: string, request: Request): Promise<Response> {
-    return this.values.commitAndPush(user.email, (worktree) => this.write(worktree, this.newResource(teamId, request)))
+  async create(editor: string, teamId: string, request: Request): Promise<Response> {
+    return this.values.commitAndPush(editor, (worktree) => this.write(worktree, this.newResource(teamId, request)))
   }
 
-  async replace(user: SessionUser, teamId: string, name: string, request: Request): Promise<Response> {
-    return this.values.commitAndPush(user.email, (worktree) =>
+  async replace(editor: string, teamId: string, name: string, request: Request): Promise<Response> {
+    return this.values.commitAndPush(editor, (worktree) =>
       this.write(worktree, this.replacedResource(teamId, name, request)),
     )
   }
 
-  async patch(user: SessionUser, teamId: string, name: string, request: DeepPartial<Request>): Promise<Response> {
-    return this.values.commitAndPush(user.email, (worktree) =>
+  async patch(editor: string, teamId: string, name: string, request: DeepPartial<Request>): Promise<Response> {
+    return this.values.commitAndPush(editor, (worktree) =>
       this.write(worktree, this.patchedResource(teamId, name, request)),
     )
   }
 
-  async delete(user: SessionUser, teamId: string, name: string): Promise<void> {
-    const filePath = getResourceFilePath(this.kind, name, teamId)
-    await this.values.commitAndPush(user.email, (worktree) => worktree.delete(filePath))
+  async delete(editor: string, teamId: string, name: string): Promise<void> {
+    await this.values.commitAndPush(editor, (worktree) => worktree.delete(this.kind, teamId, name))
   }
 
   private newResource(teamId: string, request: Request): AplTeamObject {
-    this.assertNameLength(request.metadata.name)
+    this.rules.checkNew?.(request)
     this.assertNew(teamId, request.metadata.name)
     return toTeamObject(teamId, request)
   }
 
-  private assertNameLength(name: string): void {
-    const { minNameLength = 0 } = this.options
-    if (name.length < minNameLength)
-      throw new ValidationError(`${this.label} name must be at least ${minNameLength} characters long`)
+  private assertNew(teamId: string, name: string): void {
+    if (this.values.getTeamResource(this.kind, teamId, name))
+      throw new AlreadyExists(`${this.label} name already exists`)
   }
 
   private replacedResource(teamId: string, name: string, request: Request): AplTeamObject {
+    this.rules.checkChange?.(name)
     const existing = this.get(teamId, name)
     return buildTeamObject(existing, { ...existing.spec, ...request.spec })
   }
 
   private patchedResource(teamId: string, name: string, request: DeepPartial<Request>): AplTeamObject {
+    this.rules.checkChange?.(name)
     const existing = this.get(teamId, name)
     return buildTeamObject(existing, merge(cloneDeep(existing.spec), request.spec))
   }
