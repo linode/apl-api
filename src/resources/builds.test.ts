@@ -15,19 +15,19 @@ describe('buildRules', () => {
   it.each(['tekton', 'harbor'])('rejects a create when %s is disabled', (disabledApp) => {
     const rules = buildRules((name) => name !== disabledApp)
 
-    expect(() => rules.checkNew!(build({}))).toThrow(ForbiddenError)
+    expect(() => rules.checkNew!(build({}), 'demo')).toThrow(ForbiddenError)
   })
 
   it('rejects a short secret name', () => {
-    expect(() => enabled.checkNew!(build({ secretName: 'a' }))).toThrow(
+    expect(() => enabled.checkNew!(build({ secretName: 'a' }), 'demo')).toThrow(
       'Secret name must be at least 2 characters long',
     )
   })
 
   it('rejects an image name and tag longer than 128 characters together', () => {
-    expect(() => enabled.checkNew!(build({ imageName: 'a'.repeat(125), tag: 'v12' }))).toThrow(
+    expect(() => enabled.checkNew!(build({ imageName: 'a'.repeat(125), tag: 'v12' }), 'demo')).toThrow(
       expect.objectContaining({ code: 400, publicMessage: expect.stringContaining('must not exceed 128 characters') }),
     )
-    expect(() => enabled.checkNew!(build({ imageName: 'a'.repeat(124), tag: 'v12' }))).not.toThrow()
+    expect(() => enabled.checkNew!(build({ imageName: 'a'.repeat(124), tag: 'v12' }), 'demo')).not.toThrow()
   })
 })

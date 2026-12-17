@@ -11,7 +11,6 @@ import { Git } from './git'
 import { getSessionStack } from './middleware'
 import { AplKind, SealedSecretManifestResponse } from './otomi-models'
 import { Resources } from './resources'
-import { TeamResources } from './resources/team-resources'
 import * as getValuesSchemaModule from './utils'
 
 const platformAdminToken = getToken(['platform-admin'])
@@ -291,13 +290,6 @@ describe('API V2 authz tests', () => {
       'deleteAplSealedSecret',
       'getAllAplSealedSecrets',
       'getAplSealedSecrets',
-      // Code Repos
-      'createAplCodeRepo',
-      'getAplCodeRepo',
-      'editAplCodeRepo',
-      'deleteAplCodeRepo',
-      'getAllAplCodeRepos',
-      'getTeamAplCodeRepos',
       // CloudTTY
       'connectCloudtty',
       'deleteCloudtty',
@@ -359,14 +351,8 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'editAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
     jest.spyOn(otomiStack, 'deleteAplNamespaceSealedSecret').mockResolvedValue(undefined as any)
 
-    jest.spyOn(otomiStack, 'createAplCodeRepo').mockResolvedValue(mockCodeRepoResource as any)
-    jest.spyOn(otomiStack, 'getAplCodeRepo').mockReturnValue(mockCodeRepoResource as any)
-    jest.spyOn(otomiStack, 'editAplCodeRepo').mockResolvedValue(mockCodeRepoResource as any)
-    jest.spyOn(otomiStack, 'getAllAplCodeRepos').mockReturnValue([mockCodeRepoResource] as any)
-    jest.spyOn(otomiStack, 'getTeamAplCodeRepos').mockReturnValue([mockCodeRepoResource] as any)
-
-    const { aplServices, builds, netpols, policies } = app.locals.resources as Resources
-    const mockResource = (resource: TeamResources<any, any>, mock: unknown) => {
+    const { aplServices, builds, codeRepos, netpols, policies } = app.locals.resources as Resources
+    const mockResource = (resource: Resources[keyof Resources], mock: any) => {
       jest.spyOn(resource, 'create').mockResolvedValue(mock)
       jest.spyOn(resource, 'get').mockReturnValue(mock)
       jest.spyOn(resource, 'replace').mockResolvedValue(mock)
@@ -377,6 +363,7 @@ describe('API V2 authz tests', () => {
     }
     mockResource(aplServices, mockServiceResource)
     mockResource(builds, mockBuildResource)
+    mockResource(codeRepos, mockCodeRepoResource)
     mockResource(netpols, mockNetpolResource)
     mockResource(policies, mockPolicyResource)
 
