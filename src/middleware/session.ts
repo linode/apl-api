@@ -89,7 +89,10 @@ export const cleanSession = async (sessionId: string): Promise<void> => {
 }
 
 // These routes open their own worktree through the ValuesRepository; the list goes away with OtomiStack, see docs/adr/0004
-const migratedPaths = [/^\/v2\/netpols$/i, /^\/v2\/teams\/[^/]+\/netpols(\/|$)/i]
+const migratedPaths = [
+  /^\/v2\/(netpols|services|builds|policies)$/i,
+  /^\/v2\/teams\/[^/]+\/(netpols|services|builds|policies)(\/|$)/i,
+]
 
 let io: Server
 export const getIo = () => io

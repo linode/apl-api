@@ -100,7 +100,6 @@ import {
   getValuesSchema,
   removeBlankAttributes,
 } from 'src/utils'
-import { assertServiceNameNotReserved } from 'src/utils/serviceUtils'
 import { deepQuote } from 'src/utils/yamlUtils'
 import {
   API_NAMESPACE,
@@ -1815,62 +1814,6 @@ export default class OtomiStack {
     return Array.from(files.values()) as AplBuildResponse[]
   }
 
-  async createAplBuild(teamId: string, data: AplBuildRequest): Promise<AplBuildResponse> {
-    const tekton = this.getApp('tekton')
-    const harbor = this.getApp('harbor')
-    if (!tekton?.values?.enabled || !harbor?.values?.enabled)
-      throw new ForbiddenError('Tekton and Harbor need to be enabled, cannot create container image')
-    const buildName = `${data?.spec?.imageName}-${data?.spec?.tag}`
-    if (data.spec.secretName && data.spec.secretName.length < 2)
-      throw new ValidationError('Secret name must be at least 2 characters long')
-    if (buildName.length > 128) {
-      throw new HttpError(
-        400,
-        'Invalid container image name, the combined image name and tag must not exceed 128 characters.',
-      )
-    }
-    if (this.fileStore.getTeamResource('AplTeamBuild', teamId, data.metadata.name)) {
-      throw new AlreadyExists('Container image name already exists')
-    }
-
-    const teamObject = toTeamObject(teamId, data)
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplBuildResponse
-  }
-
-  getAplBuild(teamId: string, name: string): AplBuildResponse {
-    const build = this.fileStore.getTeamResource('AplTeamBuild', teamId, name)
-    if (!build) {
-      throw new NotExistError(`Build ${name} not found in team ${teamId}`)
-    }
-    return build as AplBuildResponse
-  }
-
-  async editAplBuild(
-    teamId: string,
-    name: string,
-    data: AplBuildRequest | DeepPartial<AplBuildRequest>,
-    patch = false,
-  ): Promise<AplBuildResponse> {
-    const existing = this.getAplBuild(teamId, name)
-
-    const updatedSpec = patch
-      ? merge(cloneDeep(existing.spec), data.spec)
-      : ({ ...existing.spec, ...data.spec } as Build)
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplBuildResponse
-  }
-
-  async deleteAplBuild(teamId: string, name: string): Promise<void> {
-    const filePath = await this.deleteTeamConfigItem('AplTeamBuild', teamId, name)
-    await this.doDeleteDeployment([filePath])
-  }
-
   getTeamPolicies(teamId: string): Policies {
     const policies = {}
     this.getTeamAplPolicies(teamId).forEach((policy) => {
@@ -1891,11 +1834,6 @@ export default class OtomiStack {
       teamPolicies[teamId] = this.getTeamPolicies(teamId)
     })
     return teamPolicies
-  }
-
-  getAllAplPolicies(): AplPolicyResponse[] {
-    const files = this.fileStore.getAllTeamResourcesByKind('AplTeamPolicy')
-    return Array.from(files.values()) as AplPolicyResponse[]
   }
 
   getPolicy(teamId: string, id: string): Policy {
@@ -2274,50 +2212,6 @@ export default class OtomiStack {
   getTeamAplServices(teamId: string): AplServiceResponse[] {
     const files = this.fileStore.getTeamResourcesByKindAndTeamId('AplTeamService', teamId)
     return Array.from(files.values()) as AplServiceResponse[]
-  }
-
-  async createAplService(teamId: string, data: AplServiceRequest): Promise<AplServiceResponse> {
-    assertServiceNameNotReserved(data.metadata.name)
-    if (data.metadata.name.length < 2) throw new ValidationError('Service name must be at least 2 characters long')
-    if (data.spec.cname?.tlsSecretName && data.spec.cname?.tlsSecretName.length < 2)
-      throw new ValidationError('Secret name must be at least 2 characters long')
-    if (this.fileStore.getTeamResource('AplTeamService', teamId, data.metadata.name)) {
-      throw new AlreadyExists('Service name already exists')
-    }
-    const teamObject = toTeamObject(teamId, data)
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplServiceResponse
-  }
-
-  getAplService(teamId: string, name: string): AplServiceResponse {
-    const service = this.fileStore.getTeamResource('AplTeamService', teamId, name)
-    if (!service) {
-      throw new NotExistError(`Service ${name} not found in team ${teamId}`)
-    }
-    return service as AplServiceResponse
-  }
-
-  async editAplService(
-    teamId: string,
-    name: string,
-    data: DeepPartial<AplServiceRequest>,
-    patch = false,
-  ): Promise<AplServiceResponse> {
-    assertServiceNameNotReserved(name)
-    const existing = this.getAplService(teamId, name)
-    const updatedSpec = patch ? merge(cloneDeep(existing.spec), data.spec) : { ...existing.spec, ...data.spec }
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplServiceResponse
-  }
-
-  async deleteAplService(teamId: string, name: string): Promise<void> {
-    const filePath = await this.deleteTeamConfigItem('AplTeamService', teamId, name)
-    await this.doDeleteDeployment([filePath])
   }
 
   /** A conflict means git holds changes the FileStore doesn't have yet, so Root syncs before the user retries. */

@@ -2,6 +2,7 @@ import Debug from 'debug'
 import { Response } from 'express'
 import { ensureStatus } from 'src/api/response-utils'
 import { AplBuildRequest, DeepPartial, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:builds')
 
@@ -12,7 +13,7 @@ const debug = Debug('otomi:api:v2:teams:builds')
 export const getAplBuild = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId, buildName } = req.params
   debug(`getBuild(${buildName})`)
-  const data = req.otomi.getAplBuild(teamId, buildName)
+  const data = resources(req).builds.get(teamId, buildName)
   res.json(ensureStatus(data))
 }
 
@@ -23,7 +24,7 @@ export const getAplBuild = (req: OpenApiRequestExt, res: Response): void => {
 export const editAplBuild = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, buildName } = req.params
   debug(`editBuild(${buildName})`)
-  const data = await req.otomi.editAplBuild(teamId, buildName, req.body as AplBuildRequest)
+  const data = await resources(req).builds.replace(req.user.email, teamId, buildName, req.body as AplBuildRequest)
   res.json(ensureStatus(data))
 }
 
@@ -34,7 +35,12 @@ export const editAplBuild = async (req: OpenApiRequestExt, res: Response): Promi
 export const patchAplBuild = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, buildName } = req.params
   debug(`editBuild(${buildName}, patch)`)
-  const data = await req.otomi.editAplBuild(teamId, buildName, req.body as DeepPartial<AplBuildRequest>, true)
+  const data = await resources(req).builds.patch(
+    req.user.email,
+    teamId,
+    buildName,
+    req.body as DeepPartial<AplBuildRequest>,
+  )
   res.json(ensureStatus(data))
 }
 
@@ -45,6 +51,6 @@ export const patchAplBuild = async (req: OpenApiRequestExt, res: Response): Prom
 export const deleteAplBuild = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, buildName } = req.params
   debug(`deleteBuild(${buildName})`)
-  await req.otomi.deleteAplBuild(teamId, buildName)
+  await resources(req).builds.delete(req.user.email, teamId, buildName)
   res.status(200).end()
 }
