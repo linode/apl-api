@@ -6,7 +6,6 @@ import { getRegions, ObjectStorageKeyRegions, Region, ResourcePage } from '@lino
 import { existsSync, rmSync } from 'fs'
 import { pathExists, unlink } from 'fs-extra'
 import { readFile } from 'fs/promises'
-import { generate as generatePassword } from 'generate-password'
 import { cloneDeep, isEmpty, isEqual, map, merge, omit, pick, set, unset } from 'lodash'
 import { getAppList, getAppSchema } from 'src/app'
 import {
@@ -80,7 +79,6 @@ import {
   TestRepoConnect,
   toPlatformObject,
   toTeamObject,
-  User,
   WorkloadName,
 } from 'src/otomi-models'
 import {
@@ -120,7 +118,6 @@ import {
   TTY_IMAGE_TAG,
   VERSIONS,
 } from 'src/validators'
-import { v4 as uuidv4 } from 'uuid'
 import { parse as parseYaml } from 'yaml'
 import { getAIModels } from './ai/aiModelHandler'
 import { DatabaseCR } from './ai/DatabaseCR'
@@ -139,20 +136,6 @@ import {
   watchPodUntilRunning,
 } from './k8s-operations'
 import CloudTty, { ttyId } from './tty'
-import {
-  createDexPassword,
-  decodeDexUserId,
-  deleteDexPassword,
-  deleteDexUserIdentity,
-  DexProvisionError,
-  listDexPasswords,
-  listUserIdentitiesByUserId,
-  Password,
-  terminateSessionsByUser,
-  updateDexPassword,
-  verifyDexPassword,
-  withDexGroupLock,
-} from './clients/dexClient'
 import { extractRepositoryRefs, getAuthenticatedGitClient, getGiteaRepoUrls } from './utils/codeRepoUtils'
 import {
   createGiteaAdminClient,
@@ -171,7 +154,6 @@ import {
 } from './utils/harborUtils'
 import { isKnativeSupported } from './utils/k8sUtils'
 import { getV1ObjectFromApl } from './utils/manifests'
-import { hashPassword } from './utils/passwordUtils'
 import {
   encryptAndMergeSecrets,
   ensureSealedSecretMetadata,
@@ -182,7 +164,6 @@ import {
   removeSettingsSecrets,
   sealedSecretManifest,
 } from './utils/sealedSecretUtils'
-import { deriveDexGroups, dexPasswordToUser, isValidUsername } from './utils/userUtils'
 import { defineClusterId, ObjectStorageClient } from './utils/wizardUtils'
 import { fetchWorkloadCatalog } from './utils/workloadUtils'
 import KubeCfgGenerator from './kubecfg'
@@ -225,8 +206,6 @@ const env = cleanEnv({
 })
 
 const clusterSettingsFilePath = 'env/settings/cluster.yaml'
-const MIN_USER_PASSWORD_LENGTH = 8
-const MAX_USER_PASSWORD_BYTES = 72
 
 function getNamespaceSealedSecretsValuesFilePath(namespace: string, sealedSecretsName: string): string {
   return `env/manifests/namespaces/${namespace}/sealedsecrets/${sealedSecretsName}.yaml`
@@ -1069,87 +1048,6 @@ export default class OtomiStack {
     return Array.from(files.values()) as AplNetpolResponse[]
   }
 
-  async getAllUsers(sessionUser: SessionUser): Promise<Array<User>> {
-    const users = await this.listAllUsers()
-    return users.map((user) => this.trimUserForSession(user, sessionUser))
-  }
-
-  private async listAllUsers(): Promise<User[]> {
-    return (await listDexPasswords()).map(dexPasswordToUser)
-  }
-
-  private trimUserForSession(user: User, sessionUser: SessionUser): User {
-    if (sessionUser.isPlatformAdmin) {
-      return user
-    }
-    if (sessionUser.isTeamAdmin) {
-      const { id, email, isPlatformAdmin, isTeamAdmin, teams } = user
-      return { id, email, isPlatformAdmin, isTeamAdmin, teams } as User
-    }
-    throw new ForbiddenError()
-  }
-
-  async createUser(data: User): Promise<User> {
-    const { valid, error } = isValidUsername(data.email.split('@')[0])
-    if (!valid) {
-      throw new HttpError(400, error as string)
-    }
-
-    const initialPassword = this.resolveInitialPassword(data.initialPassword)
-    // Only fields Dex stores, so the response matches a later GET.
-    const user: User = {
-      ...pick(data, ['email', 'isPlatformAdmin', 'isTeamAdmin', 'teams']),
-      id: uuidv4(),
-      initialPassword,
-    }
-
-    this.validateUserTeamsExist(user)
-    await this.assertUserEmailAvailable(user.email)
-
-    await this.provisionDexUser(user, initialPassword)
-    return user
-  }
-
-  private resolveInitialPassword(suppliedPassword?: string): string {
-    if (!suppliedPassword) {
-      return this.generateInitialPassword()
-    }
-    this.assertPasswordLength(suppliedPassword)
-    return suppliedPassword
-  }
-
-  private assertPasswordLength(password: string): void {
-    if (password.length < MIN_USER_PASSWORD_LENGTH) {
-      throw new HttpError(400, `Password must be at least ${MIN_USER_PASSWORD_LENGTH} characters.`)
-    }
-    // bcrypt only reads the first 72 bytes.
-    if (Buffer.byteLength(password, 'utf-8') > MAX_USER_PASSWORD_BYTES) {
-      throw new HttpError(400, `Password must be at most ${MAX_USER_PASSWORD_BYTES} bytes.`)
-    }
-  }
-
-  private generateInitialPassword(): string {
-    return generatePassword({
-      length: 16,
-      numbers: true,
-      symbols: '!@#$%&*',
-      lowercase: true,
-      uppercase: true,
-      strict: true,
-    })
-  }
-
-  private async assertUserEmailAvailable(email: string): Promise<void> {
-    const existingEmails = await this.listExistingUserEmails()
-    if (existingEmails.includes(email)) {
-      throw new AlreadyExists('User email already exists')
-    }
-  }
-
-  private async listExistingUserEmails(): Promise<string[]> {
-    return (await listDexPasswords()).map((p) => p.email)
-  }
-
   async deleteGiteaUsers(dryRun = false): Promise<GiteaUserDeletion> {
     this.assertGiteaUserDeletionAllowed()
     const adminUsername = this.giteaAdminUsername()
@@ -1254,180 +1152,6 @@ export default class OtomiStack {
       console.warn(`Failed to delete Harbor user ${username}: ${error}`)
       return { username, email, status: 'failed', error }
     }
-  }
-
-  private async provisionDexUser(user: User, plaintextPassword: string): Promise<void> {
-    const passwordHash = await hashPassword(plaintextPassword)
-    await createDexPassword({
-      id: user.id as string,
-      email: user.email,
-      passwordHash,
-      username: user.email.split('@')[0],
-      groups: deriveDexGroups(user),
-    })
-  }
-
-  async getUser(id: string, sessionUser: SessionUser): Promise<User> {
-    const { user } = await this.lookupDexUser(id)
-    return this.trimUserForSession(user, sessionUser)
-  }
-
-  private async lookupDexUser(id: string): Promise<{ match: Password; user: User }> {
-    const match = (await listDexPasswords()).find((p) => p.userId === id)
-    if (!match) {
-      throw new NotExistError(`User ${id} not found`)
-    }
-    return { match, user: dexPasswordToUser(match) }
-  }
-
-  async editUser(id: string, data: User, sessionUser: SessionUser): Promise<User> {
-    if (!sessionUser.isPlatformAdmin) {
-      throw new ForbiddenError('Only platform admins can modify user details.')
-    }
-
-    return withDexGroupLock(() => this.editDexUserLocked(id, data))
-  }
-
-  private async editDexUserLocked(id: string, data: User): Promise<User> {
-    const { match, user: existingUser } = await this.lookupDexUser(id)
-    // email is immutable in Dex
-    if (data.email !== undefined && data.email !== existingUser.email) {
-      throw new BadRequestError('User email cannot be changed.')
-    }
-    // groups are merged individually so an omitted field is kept, not wiped.
-    const user: User = {
-      ...existingUser,
-      id,
-      email: existingUser.email,
-      isPlatformAdmin: data.isPlatformAdmin ?? existingUser.isPlatformAdmin,
-      isTeamAdmin: data.isTeamAdmin ?? existingUser.isTeamAdmin,
-      teams: data.teams ?? existingUser.teams,
-    }
-    this.validateUserTeamsExist(user)
-
-    // Dex already holds a real hash from creation — there's nothing to back-fill, and a hash
-    // is only ever recomputed here when the caller actually supplied a new plaintext password.
-    if (data.initialPassword) {
-      this.assertPasswordLength(data.initialPassword)
-    }
-    const newHash = data.initialPassword ? await hashPassword(data.initialPassword) : undefined
-    await updateDexPassword({
-      email: match.email,
-      newHash,
-      newGroups: deriveDexGroups(user),
-    })
-    return user
-  }
-
-  private validateUserTeamsExist(user: User): void {
-    const existingTeamIds = new Set(this.getTeamIds())
-    const userTeamIds = user.teams ?? []
-
-    const missingTeamIds = userTeamIds.filter((teamId) => !existingTeamIds.has(teamId))
-
-    if (missingTeamIds.length > 0) {
-      throw new NotExistError(`Team(s) not found: ${missingTeamIds.join(', ')}`)
-    }
-  }
-
-  async deleteUser(id: string): Promise<void> {
-    // Deleting an identity cascades to its password record, so on retry the password may
-    // already be gone. Look up both instead of gating on the password alone.
-    const [passwords, identities] = await Promise.all([listDexPasswords(), listUserIdentitiesByUserId(id)])
-    const email = passwords.find((p) => p.userId === id)?.email ?? identities[0]?.email
-    if (!email) throw new NotExistError(`User ${id} not found`)
-
-    if (email === env.DEFAULT_PLATFORM_ADMIN_EMAIL) {
-      throw new ForbiddenError('Cannot delete the default platform admin user')
-    }
-    for (const identity of identities) {
-      await deleteDexUserIdentity(identity.userId, identity.connectorId)
-    }
-    await deleteDexPassword(email)
-  }
-
-  private canTeamAdminUpdateUserTeams(sessionUser: SessionUser, existingUser: User, updatedUserTeams: string[]) {
-    if (!sessionUser.isTeamAdmin) return false
-
-    const sessionUserTeams = new Set(sessionUser.teams)
-    const oldTeams = new Set(existingUser.teams)
-    const newTeams = new Set(updatedUserTeams)
-
-    const addedTeams = [...newTeams].filter((team) => !oldTeams.has(team))
-    const removedTeams = [...oldTeams].filter((team) => !newTeams.has(team))
-
-    // Team admin can only add or remove users from their own teams
-    const allChangedTeams = [...addedTeams, ...removedTeams]
-    let isValid = allChangedTeams.every((team) => sessionUserTeams.has(team))
-
-    // Prevent team admin from removing themselves or other team admins from teams they manage
-    if (isValid && removedTeams.length > 0) {
-      // If the user being updated is themselves or another team admin
-      if (existingUser.email === sessionUser.email || existingUser.isTeamAdmin) {
-        // Check if any of the removed teams are managed by the session user
-        if (removedTeams.some((team) => sessionUserTeams.has(team))) {
-          isValid = false
-        }
-      }
-    }
-
-    return isValid
-  }
-
-  private assertCanUpdateUserTeams(sessionUser: SessionUser, existingUser: User, newTeams: string[]): void {
-    if (!sessionUser.isPlatformAdmin && !this.canTeamAdminUpdateUserTeams(sessionUser, existingUser, newTeams)) {
-      throw new ForbiddenError(
-        'Team admins are permitted to add or remove users only within the teams they manage. However, they cannot remove themselves or other team admins from those teams.',
-      )
-    }
-  }
-
-  async editTeamUsers(
-    data: Pick<User, 'id' | 'teams'>[],
-    sessionUser: SessionUser,
-  ): Promise<Pick<User, 'id' | 'teams'>[]> {
-    if (!sessionUser.isPlatformAdmin && !sessionUser.isTeamAdmin) {
-      throw new ForbiddenError("Only platform admins or team admins can modify a user's team memberships.")
-    }
-
-    return withDexGroupLock(async () => {
-      const dexPasswords = await listDexPasswords()
-      const updatedUsers: Pick<User, 'id' | 'teams'>[] = []
-
-      for (const userData of data) {
-        updatedUsers.push(await this.applyDexTeamUpdate(userData, sessionUser, dexPasswords))
-      }
-      return updatedUsers
-    })
-  }
-
-  private async applyDexTeamUpdate(
-    userData: Pick<User, 'id' | 'teams'>,
-    sessionUser: SessionUser,
-    dexPasswords: Password[],
-  ): Promise<Pick<User, 'id' | 'teams'>> {
-    if (!userData.id) {
-      throw new NotExistError(`User id is required`)
-    }
-    if (!userData.teams) {
-      throw new BadRequestError(`User teams is required`)
-    }
-    const match = dexPasswords.find((p) => p.userId === userData.id)
-    if (!match) {
-      throw new NotExistError(`User not found`)
-    }
-    const existingUser = dexPasswordToUser(match)
-    this.assertCanUpdateUserTeams(sessionUser, existingUser, userData.teams as string[])
-
-    const updatedUser: User = { ...existingUser, teams: userData.teams }
-    this.validateUserTeamsExist(updatedUser)
-    // Unchanged records may include the read-only static bootstrap admin.
-    if (!isEqual(new Set(existingUser.teams), new Set(updatedUser.teams))) {
-      const newGroups = deriveDexGroups(updatedUser)
-      await updateDexPassword({ email: match.email, newGroups })
-      match.groups = newGroups
-    }
-    return { id: updatedUser.id!, teams: updatedUser.teams || [] }
   }
 
   getTeamAplCodeRepos(teamId: string): AplCodeRepoResponse[] {
@@ -2520,35 +2244,6 @@ export default class OtomiStack {
   }
 
   // Best-effort: a Dex failure here must not block the client's logout flow.
-  async logout(user: SessionUser): Promise<void> {
-    if (!user.sub) return
-    try {
-      await terminateSessionsByUser(decodeDexUserId(user.sub))
-    } catch (err) {
-      const cause = err instanceof DexProvisionError ? err.cause : err
-      debug(`Dex TerminateSessionsByUser failed for ${user.sub}: ${cause}`)
-    }
-  }
-
-  async resetOwnPassword(user: SessionUser, currentPassword: string, newPassword: string): Promise<void> {
-    if (user.email === env.DEFAULT_PLATFORM_ADMIN_EMAIL) {
-      throw new ForbiddenError(
-        "The default platform admin's password is managed via cluster configuration and cannot be reset here.",
-      )
-    }
-    if (!user.sub) throw new DexProvisionError('Session has no Dex subject; cannot revoke existing sessions.')
-    if (newPassword === currentPassword) throw new BadRequestError('New password must differ from the current one.')
-    this.assertPasswordLength(newPassword)
-    if (!(await verifyDexPassword(user.email, currentPassword))) {
-      throw new BadRequestError('Current password is incorrect.')
-    }
-    // Revoke before writing the new hash: if this fails, the old password is still valid and the
-    // caller can safely retry. Reversing the order would let a failed write-after-revoke leave the
-    // password changed with sessions still alive, with no safe way for the caller to retry.
-    await terminateSessionsByUser(decodeDexUserId(user.sub))
-    await updateDexPassword({ email: user.email, newHash: await hashPassword(newPassword) })
-  }
-
   async getSession(user: SessionUser): Promise<Session> {
     const rootStack = await getSessionStack()
     const valuesSchema = await getValuesSchema()

@@ -205,7 +205,7 @@ Handlers and `Resources` depend on the `TeamResource` interface (list, get, crea
 
 A subclass never changes how `TeamResources` works. `TeamResources` calls none of its own public methods internally (it reads through a private lookup, not `get`), so overriding `get` can't change what an edit writes. The commit flow has no hooks: a subclass that needs its own commit calls `values.commitAndPush` itself and uses the protected building blocks `newResource`, `replacedResource` and `patchedResource`, which run the rules and the exists check. Only these and `values` are protected.
 
-Resources outside a team, like teams and settings, don't implement `TeamResource`: their methods take no `teamId`, and each has its own shape (a team is deleted as a whole folder, settings are only read and edited). Each is its own class on `ValuesRepository`, like `Teams`. A shared base is only added once two of them have the same shape.
+Resources outside a team, like teams and settings, don't implement `TeamResource`: their methods take no `teamId`, and each has its own shape (a team is deleted as a whole folder, settings are only read and edited). Each is its own class on `ValuesRepository`, like `Teams`. A shared base is only added once two of them have the same shape. `Users` is stored in Dex, not in git: it only reads the team names from `ValuesRepository` and never commits, but its routes skip the session the same way.
 
 Workloads writes three files in one commit, so it overrides `create` like this:
 
