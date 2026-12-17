@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { AplWorkloadRequest, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:workloads')
 
@@ -11,7 +12,7 @@ const debug = Debug('otomi:api:v2:teams:workloads')
 export const getTeamAplWorkloads = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId } = req.params
   debug(`getTeamWorkloads(${teamId})`)
-  const v = req.otomi.getTeamAplWorkloads(teamId)
+  const v = resources(req).workloads.listForTeam(teamId)
   res.json(v)
 }
 
@@ -22,6 +23,6 @@ export const getTeamAplWorkloads = (req: OpenApiRequestExt, res: Response): void
 export const createAplWorkload = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug(`createWorkload(${teamId}, ...)`)
-  const v = await req.otomi.createAplWorkload(teamId, req.body as AplWorkloadRequest)
+  const v = await resources(req).workloads.create(req.user.email, teamId, req.body as AplWorkloadRequest)
   res.json(v)
 }

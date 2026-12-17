@@ -35,7 +35,7 @@ export class TeamResources<
   Response extends AplResponseObject,
 > implements TeamResource<Request, Response> {
   constructor(
-    private values: ValuesRepository,
+    protected values: ValuesRepository,
     private kind: AplKind,
     private label: string,
     private rules: TeamResourceRules<Request> = {},
@@ -74,7 +74,7 @@ export class TeamResources<
     await this.values.commitAndPush(editor, (worktree) => worktree.delete(this.kind, teamId, name))
   }
 
-  private newResource(teamId: string, request: Request): AplTeamObject {
+  protected newResource(teamId: string, request: Request): AplTeamObject {
     this.rules.checkNew?.(request, teamId)
     this.assertNew(teamId, request.metadata.name)
     return toTeamObject(teamId, request)
@@ -92,13 +92,13 @@ export class TeamResources<
       throw new AlreadyExists(`${this.label} name already exists`)
   }
 
-  private replacedResource(teamId: string, name: string, request: Request): AplTeamObject {
+  protected replacedResource(teamId: string, name: string, request: Request): AplTeamObject {
     this.rules.checkChange?.(name)
     const existing = this.stored(teamId, name)
     return buildTeamObject(existing, { ...existing.spec, ...request.spec })
   }
 
-  private patchedResource(teamId: string, name: string, request: DeepPartial<Request>): AplTeamObject {
+  protected patchedResource(teamId: string, name: string, request: DeepPartial<Request>): AplTeamObject {
     this.rules.checkChange?.(name)
     const existing = this.stored(teamId, name)
     return buildTeamObject(existing, merge(cloneDeep(existing.spec), request.spec))
