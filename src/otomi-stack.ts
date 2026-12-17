@@ -52,7 +52,6 @@ import {
   AplTeamObject,
   AplTeamSettingsRequest,
   AplTeamSettingsResponse,
-  AplWorkloadRequest,
   AplWorkloadResponse,
   App,
   buildPlatformObject,
@@ -83,9 +82,7 @@ import {
   toPlatformObject,
   toTeamObject,
   User,
-  Workload,
   WorkloadName,
-  WorkloadValues,
 } from 'src/otomi-models'
 import {
   arrayToObject,
@@ -94,7 +91,6 @@ import {
   getValuesSchema,
   removeBlankAttributes,
 } from 'src/utils'
-import { deepQuote } from 'src/utils/yamlUtils'
 import {
   API_NAMESPACE,
   CATALOG_CACHE_PATH,
@@ -126,7 +122,7 @@ import {
   VERSIONS,
 } from 'src/validators'
 import { v4 as uuidv4 } from 'uuid'
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { parse as parseYaml } from 'yaml'
 import { getAIModels } from './ai/aiModelHandler'
 import { DatabaseCR } from './ai/DatabaseCR'
 import { getResourceFilePath } from './fileStore/file-map'
@@ -240,14 +236,6 @@ function getTeamSealedSecretsValuesFilePath(teamId: string, sealedSecretsName: s
 
 function getNamespaceSealedSecretsValuesFilePath(namespace: string, sealedSecretsName: string): string {
   return `env/manifests/namespaces/${namespace}/sealedsecrets/${sealedSecretsName}.yaml`
-}
-
-function getTeamWorkloadValuesManagedFilePath(teamId: string, workloadName: string): string {
-  return `env/teams/${teamId}/workloadValues/${workloadName}.managed.yaml`
-}
-
-function getTeamWorkloadValuesFilePath(teamId: string, workloadName: string): string {
-  return `env/teams/${teamId}/workloadValues/${workloadName}.yaml`
 }
 
 function getTeamKnowledgeBaseValuesFilePath(teamId: string, knowledgeBaseName: string): string {
@@ -1111,39 +1099,6 @@ export default class OtomiStack {
     return { filePath, content: aplTeamObject }
   }
 
-  async saveTeamWorkload(aplTeamObject: AplTeamObject): Promise<AplRecord> {
-    const teamId = aplTeamObject.metadata.labels['apl.io/teamId']
-    debug(`Saving AplTeamWorkload ${aplTeamObject.metadata.name} for team ${teamId}`)
-
-    // Create workload object without values for file storage
-    const workload = {
-      ...aplTeamObject,
-      spec: omit(aplTeamObject.spec, 'values'),
-    } as AplTeamObject
-
-    const filePath = this.fileStore.setTeamResource(workload)
-    await this.git.writeFile(filePath, workload)
-
-    return { filePath, content: workload }
-  }
-
-  async saveTeamWorkloadValues(
-    teamId: string,
-    name: string,
-    values: string,
-    createManagedFile = false,
-  ): Promise<AplRecord> {
-    debug(`Saving AplTeamWorkloadValues ${name} for team ${teamId}`)
-    //AplTeamWorkloadValues does not adhere the AplObject structure so we set it as any
-    const aplRecord = this.fileStore.set(getTeamWorkloadValuesFilePath(teamId, name), values as any)
-    await this.git.writeTextFile(aplRecord.filePath, values)
-    if (createManagedFile) {
-      const filePathValuesManaged = getTeamWorkloadValuesManagedFilePath(teamId, name)
-      await this.git.writeTextFile(filePathValuesManaged, '')
-    }
-    return aplRecord
-  }
-
   async saveCatalog(data: AplPlatformObject): Promise<AplRecord> {
     debug(`Saving catalog: ${data.metadata.name}`)
 
@@ -1193,23 +1148,6 @@ export default class OtomiStack {
     const filePath = this.fileStore.deleteTeamResource(kind, teamId, name)
     await this.git.removeFile(filePath)
     return filePath
-  }
-
-  async deleteTeamWorkload(kind: AplKind, teamId: string, name: string): Promise<string[]> {
-    debug(`Removing AplWorkload ${name} for team ${teamId}`)
-
-    // Delete workload file
-    const workloadFilePath = this.fileStore.deleteTeamResource(kind, teamId, name)
-    await this.git.removeFile(workloadFilePath)
-
-    // Delete workload values file
-    const valuesFilePath = getTeamWorkloadValuesFilePath(teamId, name)
-    await this.git.removeFile(valuesFilePath)
-
-    // Delete managed values file
-    const managedFilePath = getTeamWorkloadValuesManagedFilePath(teamId, name)
-    await this.git.removeFile(managedFilePath)
-    return [workloadFilePath, valuesFilePath, managedFilePath]
   }
 
   getTeamAplNetpols(teamId: string): AplNetpolResponse[] {
@@ -2028,81 +1966,6 @@ export default class OtomiStack {
   getAllAplWorkloads(): AplWorkloadResponse[] {
     const files = this.fileStore.getAllTeamResourcesByKind('AplTeamWorkload')
     return Array.from(files.values()) as AplWorkloadResponse[]
-  }
-
-  async createAplWorkload(teamId: string, data: AplWorkloadRequest): Promise<AplWorkloadResponse> {
-    if (this.fileStore.getTeamResource('AplTeamWorkload', teamId, data.metadata.name)) {
-      throw new AlreadyExists('Workload name already exists')
-    }
-
-    const teamObject = toTeamObject(teamId, data)
-    const aplRecord = await this.saveTeamWorkload(teamObject)
-
-    const valuesAplRecord = await this.saveTeamWorkloadValues(
-      teamId,
-      data.metadata.name,
-      data.spec.values || '{}',
-      true,
-    )
-    await this.doDeployments([aplRecord, valuesAplRecord])
-    return aplRecord.content as AplWorkloadResponse
-  }
-
-  getAplWorkload(teamId: string, name: string): AplWorkloadResponse {
-    const workload = this.fileStore.getTeamResource('AplTeamWorkload', teamId, name)
-    const workloadValues = this.fileStore.getTeamResource('AplTeamWorkloadValues', teamId, name)
-    if (!workload) {
-      throw new NotExistError(`Workload ${name} not found in team ${teamId}`)
-    }
-    set(workload, 'spec.values', workloadValues || '')
-    return workload as AplWorkloadResponse
-  }
-
-  async editAplWorkload(
-    teamId: string,
-    name: string,
-    data: AplWorkloadRequest | DeepPartial<AplWorkloadRequest>,
-    patch = false,
-  ): Promise<AplWorkloadResponse> {
-    const existing = this.getAplWorkload(teamId, name)
-    const updatedSpec = patch
-      ? merge(cloneDeep(existing.spec), data.spec)
-      : ({ ...existing.spec, ...data.spec } as Workload)
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamWorkload(teamObject)
-    const workloadResponse = aplRecord.content as AplWorkloadResponse
-    if (data.spec && 'values' in data.spec) {
-      const valuesAplRecord = await this.saveTeamWorkloadValues(teamId, name, data.spec.values!)
-      await this.doDeployments([aplRecord, valuesAplRecord])
-    } else {
-      await this.doDeployment(aplRecord)
-    }
-    return workloadResponse
-  }
-
-  async deleteAplWorkload(teamId: string, name: string): Promise<void> {
-    const filePaths = await this.deleteTeamWorkload('AplTeamWorkload', teamId, name)
-    await this.doDeleteDeployment(filePaths)
-  }
-
-  async editWorkloadValues(teamId: string, name: string, data: WorkloadValues): Promise<WorkloadValues> {
-    const existing = this.getAplWorkload(teamId, name)
-    const updatedSpec = {
-      ...existing.spec,
-      values: stringifyYaml(deepQuote(data.values)),
-    }
-
-    const workload: AplWorkloadResponse = {
-      ...existing,
-      spec: updatedSpec as AplWorkloadResponse['spec'],
-    }
-    const aplRecord = await this.saveTeamWorkloadValues(teamId, name, updatedSpec.values)
-    await this.doDeployment(aplRecord)
-    return merge(pick(getV1ObjectFromApl(workload), ['id', 'teamId', 'name']), {
-      values: data.values || undefined,
-    }) as WorkloadValues
   }
 
   getAllAplServices(): AplServiceResponse[] {
