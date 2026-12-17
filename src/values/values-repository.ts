@@ -26,6 +26,14 @@ export class ValuesRepository {
     return Array.from(this.root.fileStore.getAllTeamResourcesByKind(kind).values())
   }
 
+  getNamespaceResource(kind: AplKind, namespace: string, name: string): AplObject | undefined {
+    return this.root.fileStore.getNamespaceResource(kind, name, namespace)
+  }
+
+  getNamespaceResources(kind: AplKind, namespace: string): AplObject[] {
+    return Array.from(this.root.fileStore.getNamespaceResourcesByKind(kind, namespace).values())
+  }
+
   getTeamIds(): string[] {
     return this.root.fileStore.getTeamIds()
   }

@@ -19,8 +19,10 @@ import { ValuesRepository } from 'src/values/values-repository'
 import { buildRules } from './builds'
 import { CodeRepos } from './coderepos'
 import { netpolRules } from './netpols'
+import { NamespaceSealedSecrets } from './namespace-sealedsecrets'
 import { SealedSecrets } from './sealedsecrets'
 import { serviceRules } from './services'
+import { Settings } from './settings'
 import { TeamResource, TeamResources } from './team-resources'
 import { Teams } from './teams'
 import { Users } from './users'
@@ -30,9 +32,11 @@ export interface Resources {
   aplServices: TeamResource<AplServiceRequest, AplServiceResponse>
   builds: TeamResource<AplBuildRequest, AplBuildResponse>
   codeRepos: TeamResource<AplCodeRepoRequest, AplCodeRepoResponse>
+  namespaceSealedSecrets: NamespaceSealedSecrets
   netpols: TeamResource<AplNetpolRequest, AplNetpolResponse>
   policies: TeamResource<AplPolicyRequest, AplPolicyResponse>
   sealedSecrets: TeamResource<SealedSecretManifestRequest, SealedSecretManifestResponse>
+  settings: Settings
   teams: Teams
   users: Users
   workloads: TeamResource<AplWorkloadRequest, AplWorkloadResponse>
@@ -48,9 +52,11 @@ export function createResources(values: ValuesRepository): Resources {
       buildRules((name) => values.isAppEnabled(name)),
     ),
     codeRepos: new CodeRepos(values),
+    namespaceSealedSecrets: new NamespaceSealedSecrets(values),
     netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
     policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
     sealedSecrets: new SealedSecrets(values),
+    settings: new Settings(values),
     teams: new Teams(values),
     users: new Users(values),
     workloads: new Workloads(values),
