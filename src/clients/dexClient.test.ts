@@ -31,6 +31,7 @@ import {
   decodeDexUserId,
   deleteDexPassword,
   DexProvisionError,
+  isLocalDexSubject,
   terminateSessionsByUser,
   updateDexPassword,
   verifyDexPassword,
@@ -266,5 +267,14 @@ describe('dexClient', () => {
 
   it('decodeDexUserId throws DexProvisionError when the sub is not a valid Dex subject', () => {
     expect(() => decodeDexUserId('/w==')).toThrow(DexProvisionError) // truncated varint
+  })
+
+  it.each([
+    ['a local password login', 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs', true],
+    ['an external IdP login', 'CgxzZXNzaW9uLXVzZXISDGV4dGVybmFsLWlkcA', false],
+    ['a subject that is not from Dex', 'mock-sub-value', false],
+    ['a missing subject', undefined, false],
+  ])('isLocalDexSubject for %s', (_case, sub, expected) => {
+    expect(isLocalDexSubject(sub)).toBe(expected)
   })
 })
