@@ -11,6 +11,7 @@ import { Git } from './git'
 import { getSessionStack } from './middleware'
 import { AplKind, SealedSecretManifestResponse } from './otomi-models'
 import { Resources } from './resources'
+import { TeamResource } from './resources/team-resources'
 import * as getValuesSchemaModule from './utils'
 
 const platformAdminToken = getToken(['platform-admin'])
@@ -216,7 +217,6 @@ describe('API V2 authz tests', () => {
     otomiStack = _otomiStack as jest.Mocked<OtomiStack>
 
     // Mock methods that need custom behavior
-    otomiStack.saveTeam = jest.fn().mockResolvedValue(undefined)
     otomiStack.doDeleteDeployment = jest.fn().mockImplementation(() => Promise.resolve())
     otomiStack.doDeployment = jest.fn().mockImplementation(() => Promise.resolve())
     otomiStack.fileStore.set('env/teams/team1/settings.yaml', {
@@ -262,11 +262,7 @@ describe('API V2 authz tests', () => {
     // Auto-mock all V2 API methods to prevent real execution
     const v2Methods = [
       // Teams
-      'createAplTeam',
-      'getAplTeams',
       'getAplTeam',
-      'editAplTeam',
-      'deleteAplTeam',
       // Catalogs
       'getAllAplCatalogs',
       'createAplCatalog',
@@ -279,8 +275,6 @@ describe('API V2 authz tests', () => {
       // CloudTTY
       'connectCloudtty',
       'deleteCloudtty',
-      // Other
-      'createAplTeam',
       // Git migration
       'migrateGitSettings',
       // API status
@@ -325,9 +319,9 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'editAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
     jest.spyOn(otomiStack, 'deleteAplNamespaceSealedSecret').mockResolvedValue(undefined as any)
 
-    const { aplServices, builds, codeRepos, netpols, policies, sealedSecrets, workloads } = app.locals
+    const { aplServices, builds, codeRepos, netpols, policies, sealedSecrets, teams, workloads } = app.locals
       .resources as Resources
-    const mockResource = (resource: Resources[keyof Resources], mock: any) => {
+    const mockResource = (resource: TeamResource<any, any>, mock: any) => {
       jest.spyOn(resource, 'create').mockResolvedValue(mock)
       jest.spyOn(resource, 'get').mockReturnValue(mock)
       jest.spyOn(resource, 'replace').mockResolvedValue(mock)
@@ -344,8 +338,6 @@ describe('API V2 authz tests', () => {
     mockResource(sealedSecrets, mockSealedSecretResource)
     mockResource(workloads, mockWorkloadResource)
 
-    jest.spyOn(otomiStack, 'createAplTeam').mockResolvedValue(mockTeam1Resource as any)
-    jest.spyOn(otomiStack, 'editAplTeam').mockResolvedValue(mockTeam1Resource as any)
     jest.spyOn(otomiStack, 'getGitSettings').mockResolvedValue({
       repoUrl: 'https://github.com/example/repo.git',
       username: 'user',
@@ -358,7 +350,12 @@ describe('API V2 authz tests', () => {
 
     const team2 = mockTeam2Resource
 
-    jest.spyOn(otomiStack, 'getAplTeams').mockReturnValue([team1, team2] as any)
+    jest.spyOn(teams, 'list').mockReturnValue([team1, team2] as any)
+    jest.spyOn(teams, 'get').mockReturnValue(team1 as any)
+    jest.spyOn(teams, 'create').mockResolvedValue(team1 as any)
+    jest.spyOn(teams, 'replace').mockResolvedValue(team1 as any)
+    jest.spyOn(teams, 'patch').mockResolvedValue(team1 as any)
+    jest.spyOn(teams, 'delete').mockResolvedValue(undefined)
     jest.spyOn(otomiStack, 'getAplTeam').mockImplementation((teamId: string) => {
       if (teamId === 'team1') return team1 as any
       if (teamId === 'team2') return team2 as any
