@@ -220,6 +220,19 @@ export function decodeDexUserId(sub: string): string {
   }
 }
 
+// Only logins through Dex's built-in `local` connector have a password in Dex.
+export function isLocalDexSubject(sub = ''): boolean {
+  try {
+    const reader = Reader.create(Buffer.from(sub, 'base64'))
+    reader.uint32()
+    reader.string()
+    reader.uint32()
+    return reader.string() === 'local'
+  } catch {
+    return false
+  }
+}
+
 export async function terminateSessionsByUser(userId: string): Promise<number> {
   const dex = getDexClient()
   return new Promise<number>((resolve, reject) => {
