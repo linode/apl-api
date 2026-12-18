@@ -2,6 +2,7 @@ import Debug from 'debug'
 import { Response } from 'express'
 import { ensureStatus } from 'src/api/response-utils'
 import { DeepPartial, OpenApiRequestExt, SealedSecretManifestRequest } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:sealedsecrets')
 
@@ -12,7 +13,7 @@ const debug = Debug('otomi:api:v2:teams:sealedsecrets')
 export const getAplSealedSecret = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, sealedSecretName } = req.params
   debug(`getSealedSecret(${sealedSecretName})`)
-  const data = await req.otomi.getAplSealedSecret(teamId, sealedSecretName)
+  const data = resources(req).sealedSecrets.get(teamId, sealedSecretName)
   res.json(ensureStatus(data))
 }
 
@@ -23,7 +24,12 @@ export const getAplSealedSecret = async (req: OpenApiRequestExt, res: Response):
 export const editAplSealedSecret = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, sealedSecretName } = req.params
   debug(`editSealedSecret(${sealedSecretName})`)
-  const data = await req.otomi.editAplSealedSecret(teamId, sealedSecretName, req.body as SealedSecretManifestRequest)
+  const data = await resources(req).sealedSecrets.replace(
+    req.user.email,
+    teamId,
+    sealedSecretName,
+    req.body as SealedSecretManifestRequest,
+  )
   res.json(ensureStatus(data))
 }
 
@@ -34,11 +40,11 @@ export const editAplSealedSecret = async (req: OpenApiRequestExt, res: Response)
 export const patchAplSealedSecret = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, sealedSecretName } = req.params
   debug(`editSealedSecret(${sealedSecretName}, patch)`)
-  const data = await req.otomi.editAplSealedSecret(
+  const data = await resources(req).sealedSecrets.patch(
+    req.user.email,
     teamId,
     sealedSecretName,
     req.body as DeepPartial<SealedSecretManifestRequest>,
-    true,
   )
   res.json(ensureStatus(data))
 }
@@ -50,6 +56,6 @@ export const patchAplSealedSecret = async (req: OpenApiRequestExt, res: Response
 export const deleteAplSealedSecret = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, sealedSecretName } = req.params
   debug(`deleteSealedSecret(${sealedSecretName})`)
-  await req.otomi.deleteAplSealedSecret(teamId, sealedSecretName)
+  await resources(req).sealedSecrets.delete(req.user.email, teamId, sealedSecretName)
   res.status(200).end()
 }
