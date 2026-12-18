@@ -31,6 +31,9 @@ Session:
       readOnly: true
     defaultPlatformAdminEmail:
       type: string
+    canResetPassword:
+      type: boolean
+      description: Whether the logged in user can reset their own password in Dex.
     objectStorage:
       type: object
       properties:
