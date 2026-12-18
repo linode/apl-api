@@ -272,3 +272,11 @@ export function getSettingsFileMaps(envDir: string): Map<string, FileMap> {
 
   return settingsMaps
 }
+
+export function getTeamWorkloadValuesManagedFilePath(teamId: string, workloadName: string): string {
+  return `env/teams/${teamId}/workloadValues/${workloadName}.managed.yaml`
+}
+
+export function getTeamWorkloadValuesFilePath(teamId: string, workloadName: string): string {
+  return `env/teams/${teamId}/workloadValues/${workloadName}.yaml`
+}

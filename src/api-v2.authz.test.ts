@@ -276,13 +276,6 @@ describe('API V2 authz tests', () => {
       'getAplCatalogCharts',
       'getAplCatalogChart',
       'refreshBYOCatalogCache',
-      // Workloads
-      'createAplWorkload',
-      'getAplWorkload',
-      'editAplWorkload',
-      'deleteAplWorkload',
-      'getAllAplWorkloads',
-      'getTeamAplWorkloads',
       // Sealed Secrets
       'createAplSealedSecret',
       'getAplSealedSecret',
@@ -332,12 +325,6 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'getAplCatalogChart').mockResolvedValue({} as any)
     jest.spyOn(otomiStack, 'refreshBYOCatalogCache').mockResolvedValue(undefined)
 
-    jest.spyOn(otomiStack, 'createAplWorkload').mockResolvedValue(mockWorkloadResource as any)
-    jest.spyOn(otomiStack, 'getAplWorkload').mockReturnValue(mockWorkloadResource as any)
-    jest.spyOn(otomiStack, 'editAplWorkload').mockResolvedValue(mockWorkloadResource as any)
-    jest.spyOn(otomiStack, 'getAllAplWorkloads').mockReturnValue([mockWorkloadResource] as any)
-    jest.spyOn(otomiStack, 'getTeamAplWorkloads').mockReturnValue([mockWorkloadResource] as any)
-
     jest.spyOn(otomiStack, 'createAplSealedSecret').mockResolvedValue(mockSealedSecretResource as any)
     jest.spyOn(otomiStack, 'getAplSealedSecret').mockResolvedValue(mockSealedSecretResource as any)
     jest.spyOn(otomiStack, 'editAplSealedSecret').mockResolvedValue(mockSealedSecretResource as any)
@@ -351,7 +338,7 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'editAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
     jest.spyOn(otomiStack, 'deleteAplNamespaceSealedSecret').mockResolvedValue(undefined as any)
 
-    const { aplServices, builds, codeRepos, netpols, policies } = app.locals.resources as Resources
+    const { aplServices, builds, codeRepos, netpols, policies, workloads } = app.locals.resources as Resources
     const mockResource = (resource: Resources[keyof Resources], mock: any) => {
       jest.spyOn(resource, 'create').mockResolvedValue(mock)
       jest.spyOn(resource, 'get').mockReturnValue(mock)
@@ -366,6 +353,7 @@ describe('API V2 authz tests', () => {
     mockResource(codeRepos, mockCodeRepoResource)
     mockResource(netpols, mockNetpolResource)
     mockResource(policies, mockPolicyResource)
+    mockResource(workloads, mockWorkloadResource)
 
     jest.spyOn(otomiStack, 'createAplTeam').mockResolvedValue(mockTeam1Resource as any)
     jest.spyOn(otomiStack, 'editAplTeam').mockResolvedValue(mockTeam1Resource as any)

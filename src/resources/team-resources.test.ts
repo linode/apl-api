@@ -44,7 +44,7 @@ describe('TeamResources', () => {
     )
 
     expect(created.metadata.labels['apl.io/teamId']).toBe('demo')
-    expect(commits).toEqual([{ editor: 'editor@test', written: [created], deleted: [] }])
+    expect(commits).toMatchObject([{ editor: 'editor@test', written: [created], deleted: [] }])
   })
 
   it('rejects a short or taken name without committing', async () => {

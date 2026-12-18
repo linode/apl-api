@@ -10,6 +10,8 @@ import {
   AplPolicyResponse,
   AplServiceRequest,
   AplServiceResponse,
+  AplWorkloadRequest,
+  AplWorkloadResponse,
 } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
 import { buildRules } from './builds'
@@ -17,6 +19,7 @@ import { CodeRepos } from './coderepos'
 import { netpolRules } from './netpols'
 import { serviceRules } from './services'
 import { TeamResource, TeamResources } from './team-resources'
+import { Workloads } from './workloads'
 
 export interface Resources {
   aplServices: TeamResource<AplServiceRequest, AplServiceResponse>
@@ -24,6 +27,7 @@ export interface Resources {
   codeRepos: TeamResource<AplCodeRepoRequest, AplCodeRepoResponse>
   netpols: TeamResource<AplNetpolRequest, AplNetpolResponse>
   policies: TeamResource<AplPolicyRequest, AplPolicyResponse>
+  workloads: TeamResource<AplWorkloadRequest, AplWorkloadResponse>
 }
 
 export function createResources(values: ValuesRepository): Resources {
@@ -38,6 +42,7 @@ export function createResources(values: ValuesRepository): Resources {
     codeRepos: new CodeRepos(values),
     netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
     policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
+    workloads: new Workloads(values),
   }
 }
 
