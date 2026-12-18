@@ -14,12 +14,26 @@ import { WorktreeWriter } from 'src/values/worktree'
 
 /** The business rules of one resource type. Each check throws to reject the write. */
 export interface TeamResourceRules<Request> {
-  checkNew?(request: Request): void
+  checkNew?(request: Request, teamId: string): void
   checkChange?(name: string): void
 }
 
+/** What handlers can do with a Team Resource. Resources with their own write steps implement it by wrapping TeamResources. */
+export interface TeamResource<Request extends AplRequestObject, Response extends AplResponseObject> {
+  listForTeam(teamId: string): Response[]
+  listAll(): Response[]
+  get(teamId: string, name: string): Response
+  create(editor: string, teamId: string, request: Request): Promise<Response>
+  replace(editor: string, teamId: string, name: string, request: Request): Promise<Response>
+  patch(editor: string, teamId: string, name: string, request: DeepPartial<Request>): Promise<Response>
+  delete(editor: string, teamId: string, name: string): Promise<void>
+}
+
 /** The steps every Team Resource shares. A resource's own rules come in as TeamResourceRules; see docs/adr/0004. */
-export class TeamResources<Request extends AplRequestObject, Response extends AplResponseObject> {
+export class TeamResources<
+  Request extends AplRequestObject,
+  Response extends AplResponseObject,
+> implements TeamResource<Request, Response> {
   constructor(
     private values: ValuesRepository,
     private kind: AplKind,
@@ -36,9 +50,7 @@ export class TeamResources<Request extends AplRequestObject, Response extends Ap
   }
 
   get(teamId: string, name: string): Response {
-    const resource = this.values.getTeamResource(this.kind, teamId, name)
-    if (!resource) throw new NotExistError(`${this.label} ${name} not found in team ${teamId}`)
-    return resource as Response
+    return this.stored(teamId, name)
   }
 
   /** Checks run inside the callback, so they see every change the worktree is based on. */
@@ -63,9 +75,16 @@ export class TeamResources<Request extends AplRequestObject, Response extends Ap
   }
 
   private newResource(teamId: string, request: Request): AplTeamObject {
-    this.rules.checkNew?.(request)
+    this.rules.checkNew?.(request, teamId)
     this.assertNew(teamId, request.metadata.name)
     return toTeamObject(teamId, request)
+  }
+
+  /** Subclasses may override get, so the shared steps read through this instead. */
+  private stored(teamId: string, name: string): Response {
+    const resource = this.values.getTeamResource(this.kind, teamId, name)
+    if (!resource) throw new NotExistError(`${this.label} ${name} not found in team ${teamId}`)
+    return resource as Response
   }
 
   private assertNew(teamId: string, name: string): void {
@@ -75,13 +94,13 @@ export class TeamResources<Request extends AplRequestObject, Response extends Ap
 
   private replacedResource(teamId: string, name: string, request: Request): AplTeamObject {
     this.rules.checkChange?.(name)
-    const existing = this.get(teamId, name)
+    const existing = this.stored(teamId, name)
     return buildTeamObject(existing, { ...existing.spec, ...request.spec })
   }
 
   private patchedResource(teamId: string, name: string, request: DeepPartial<Request>): AplTeamObject {
     this.rules.checkChange?.(name)
-    const existing = this.get(teamId, name)
+    const existing = this.stored(teamId, name)
     return buildTeamObject(existing, merge(cloneDeep(existing.spec), request.spec))
   }
 
