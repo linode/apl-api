@@ -2,6 +2,7 @@ import Debug from 'debug'
 import { Response } from 'express'
 import { ensureStatus } from 'src/api/response-utils'
 import { AplServiceRequest, DeepPartial, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:services')
 
@@ -12,7 +13,7 @@ const debug = Debug('otomi:api:v2:teams:services')
 export const getAplService = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId, serviceName } = req.params
   debug(`getService(${serviceName})`)
-  const data = req.otomi.getAplService(teamId, serviceName)
+  const data = resources(req).aplServices.get(teamId, serviceName)
   res.json(ensureStatus(data))
 }
 
@@ -23,7 +24,12 @@ export const getAplService = (req: OpenApiRequestExt, res: Response): void => {
 export const editAplService = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, serviceName } = req.params
   debug(`editService(${serviceName})`)
-  const data = await req.otomi.editAplService(teamId, serviceName, req.body as AplServiceRequest)
+  const data = await resources(req).aplServices.replace(
+    req.user.email,
+    teamId,
+    serviceName,
+    req.body as AplServiceRequest,
+  )
   res.json(ensureStatus(data))
 }
 
@@ -34,7 +40,12 @@ export const editAplService = async (req: OpenApiRequestExt, res: Response): Pro
 export const patchAplService = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, serviceName } = req.params
   debug(`editService(${serviceName}, patch)`)
-  const data = await req.otomi.editAplService(teamId, serviceName, req.body as DeepPartial<AplServiceRequest>, true)
+  const data = await resources(req).aplServices.patch(
+    req.user.email,
+    teamId,
+    serviceName,
+    req.body as DeepPartial<AplServiceRequest>,
+  )
   res.json(ensureStatus(data))
 }
 
@@ -45,6 +56,6 @@ export const patchAplService = async (req: OpenApiRequestExt, res: Response): Pr
 export const deleteAplService = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, serviceName } = req.params
   debug(`deleteService(${serviceName})`)
-  await req.otomi.deleteAplService(teamId, serviceName)
+  await resources(req).aplServices.delete(req.user.email, teamId, serviceName)
   res.status(200).end()
 }

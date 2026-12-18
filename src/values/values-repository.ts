@@ -1,5 +1,6 @@
 import Debug from 'debug'
 import { GitConflictError } from 'src/error'
+import { getResourceFilePath } from 'src/fileStore/file-map'
 import { AplKind, AplObject } from 'src/otomi-models'
 import { getSanitizedErrorMessage } from 'src/utils'
 import { Root } from './root'
@@ -22,6 +23,10 @@ export class ValuesRepository {
 
   getAllTeamResources(kind: AplKind): AplObject[] {
     return Array.from(this.root.fileStore.getAllTeamResourcesByKind(kind).values())
+  }
+
+  isAppEnabled(name: string): boolean {
+    return Boolean(this.root.fileStore.get(getResourceFilePath('AplApp', name))?.spec?.enabled)
   }
 
   /** Writes one change in a new worktree as one commit, and updates Root once it is pushed. */
