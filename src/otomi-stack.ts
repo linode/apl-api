@@ -157,6 +157,7 @@ import {
   deleteDexPassword,
   deleteDexUserIdentity,
   DexProvisionError,
+  isLocalDexSubject,
   listDexPasswords,
   listUserIdentitiesByUserId,
   Password,
@@ -3066,6 +3067,10 @@ export default class OtomiStack {
       )
     }
     if (!user.sub) throw new DexProvisionError('Session has no Dex subject; cannot revoke existing sessions.')
+    // The password is looked up by email, which an external user can share with a local account.
+    if (!isLocalDexSubject(user.sub)) {
+      throw new ForbiddenError('Your password is managed by an external identity provider and cannot be reset here.')
+    }
     if (newPassword === currentPassword) throw new BadRequestError('New password must differ from the current one.')
     this.assertPasswordLength(newPassword)
     if (!(await verifyDexPassword(user.email, currentPassword))) {
@@ -3093,6 +3098,7 @@ export default class OtomiStack {
       sealedSecretsPEM: await getSealedSecretsPEM(),
       user,
       defaultPlatformAdminEmail: env.DEFAULT_PLATFORM_ADMIN_EMAIL,
+      canResetPassword: user.email !== env.DEFAULT_PLATFORM_ADMIN_EMAIL && isLocalDexSubject(user.sub),
       objectStorage: {
         showWizard: obj?.showWizard ?? true,
         objStorageApps: env.OBJ_STORAGE_APPS,
