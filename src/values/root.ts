@@ -5,6 +5,7 @@ import type { Git } from 'src/git'
 export interface Root {
   readonly git: Git
   readonly fileStore: FileStore
+  readonly locked: boolean
   requestSync(): Promise<void>
   reloadAfterPublish(): void
 }

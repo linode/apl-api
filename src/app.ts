@@ -201,6 +201,9 @@ export async function initApp(inOtomiStack?: OtomiStack) {
       await checkAgainstGit()
     }, gitCheckVersionInterval)
   }
+  // Store authz in app.locals so handlers can access it
+  app.locals.authz = authz
+  app.locals.resources = createResources(new ValuesRepository(inOtomiStack ?? (await getSessionStack())))
   let server: Server | undefined
   if (!inOtomiStack && !env.isTest) {
     // This prevents JWT verification failures during startup
@@ -261,10 +264,6 @@ export async function initApp(inOtomiStack?: OtomiStack) {
     }, emitResourceStatusInterval)
   }
   app.use(sessionMiddleware(server as Server))
-
-  // Store authz in app.locals so handlers can access it
-  app.locals.authz = authz
-  app.locals.resources = createResources(new ValuesRepository(inOtomiStack ?? (await getSessionStack())))
 
   // Install OpenApiValidator middleware
   app.use(

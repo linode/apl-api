@@ -1,5 +1,6 @@
 import Debug from 'debug'
-import { GitConflictError } from 'src/error'
+import { ApiLockedError, GitConflictError } from 'src/error'
+import { Git } from 'src/git'
 import { AplKind, AplObject } from 'src/otomi-models'
 import { getSanitizedErrorMessage } from 'src/utils'
 import { Root } from './root'
@@ -28,12 +29,22 @@ export class ValuesRepository {
   async commitAndPush<T>(editor: string, write: (worktree: WorktreeWriter) => Promise<T>): Promise<T> {
     const worktree = await Worktree.create(this.root.git)
     try {
+      const base = (await worktree.git.getCommitSha()).trim()
       const result = await write(worktree)
+      if (this.root.locked) throw new ApiLockedError()
       if (await this.save(worktree, editor)) this.updateRoot(worktree.changes)
+      else if (base !== this.latestSha()) throw new GitConflictError('The checks read a newer Root than the worktree')
       return result
     } finally {
-      await this.root.git.removeWorktree(worktree.git.path)
+      await this.root.git
+        .removeWorktree(worktree.git.path)
+        .catch((e) => debug(`Removing worktree failed: ${getSanitizedErrorMessage(e)}`))
     }
+  }
+
+  /** Root's checks may have seen commits the worktree lacks; with nothing to commit, that would hide a lost write. */
+  private latestSha(): string | undefined {
+    return (Git.latestSha ?? this.root.git.commitSha)?.trim()
   }
 
   /** A conflict means git holds changes Root doesn't have yet, so Root syncs before the user retries. */

@@ -1,6 +1,6 @@
-import { GitConflictError } from 'src/error'
+import { ApiLockedError, GitConflictError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
-import type { Git } from 'src/git'
+import { Git } from 'src/git'
 import type { AplTeamObject } from 'src/otomi-models'
 import type { Root } from './root'
 import { ValuesRepository } from './values-repository'
@@ -18,7 +18,7 @@ const netpol: AplTeamObject = {
 function fakeWorktree(save: jest.Mock) {
   const changes = new Map<string, AplTeamObject | undefined>()
   return {
-    git: { path: '/tmp/otomi/values/worktree', save },
+    git: { path: '/tmp/otomi/values/worktree', save, getCommitSha: async () => 'base' },
     changes,
     write: async (resource: AplTeamObject) => void changes.set(netpolPath, resource),
     delete: async () => void changes.set(netpolPath, undefined),
@@ -32,11 +32,12 @@ describe('ValuesRepository.commitAndPush', () => {
   let values: ValuesRepository
 
   beforeEach(() => {
-    removeWorktree = jest.fn()
+    removeWorktree = jest.fn().mockResolvedValue(undefined)
     save = jest.fn().mockResolvedValue(true)
     root = {
-      git: { removeWorktree } as unknown as Git,
+      git: { removeWorktree, commitSha: 'base' } as unknown as Git,
       fileStore: new FileStore(),
+      locked: false,
       requestSync: jest.fn().mockResolvedValue(undefined),
       reloadAfterPublish: jest.fn(),
     }
@@ -44,7 +45,10 @@ describe('ValuesRepository.commitAndPush', () => {
     values = new ValuesRepository(root)
   })
 
-  afterEach(() => jest.restoreAllMocks())
+  afterEach(() => {
+    jest.restoreAllMocks()
+    Git.latestSha = undefined
+  })
 
   it('saves as the editor, updates Root and removes the worktree', async () => {
     const result = await values.commitAndPush('editor@test', async (worktree) => {
@@ -98,5 +102,31 @@ describe('ValuesRepository.commitAndPush', () => {
     expect(root.requestSync).toHaveBeenCalled()
     expect(root.fileStore.get(netpolPath)).toBeUndefined()
     expect(removeWorktree).toHaveBeenCalled()
+  })
+
+  it('rejects when nothing was committed but Root saw a newer commit than the worktree', async () => {
+    save.mockResolvedValue(false)
+    Git.latestSha = 'newer'
+
+    await expect(values.commitAndPush('editor@test', (worktree) => worktree.write(netpol))).rejects.toThrow(
+      GitConflictError,
+    )
+    expect(removeWorktree).toHaveBeenCalled()
+  })
+
+  it('rejects without saving when the API is locked', async () => {
+    root = { ...root, locked: true }
+    values = new ValuesRepository(root)
+
+    await expect(values.commitAndPush('editor@test', (worktree) => worktree.write(netpol))).rejects.toThrow(
+      ApiLockedError,
+    )
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('keeps the result when removing the worktree fails', async () => {
+    removeWorktree.mockRejectedValue(new Error('rm failed'))
+
+    await expect(values.commitAndPush('editor@test', async () => 'done')).resolves.toBe('done')
   })
 })
