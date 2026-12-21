@@ -55,6 +55,12 @@ describe('Teams', () => {
     expect(listed[0].spec).toEqual({ alerts: { repeatInterval: '3h' } })
   })
 
+  it('lists only team settings files, not other files named settings', () => {
+    fileStore.set('env/teams/blue/workloadValues/settings.yaml', 'replicaCount: 1' as never)
+
+    expect(teams.list().map((team) => team.metadata.name)).toEqual(['blue', 'red'])
+  })
+
   it('gets a team without its password and leaves the stored team as is', () => {
     expect(teams.get('blue').spec).not.toHaveProperty('password')
     expect(fileStore.getTeamResource('AplTeamSettingSet', 'blue', 'settings')?.spec).toHaveProperty('password')
