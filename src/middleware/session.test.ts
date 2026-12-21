@@ -419,6 +419,12 @@ describe('session middleware', () => {
 
       await expect(runOn('/v2/teams/demo/netpols')).rejects.toHaveProperty('constructor.name', 'ApiLockedError')
     })
+
+    it('ignores a trailing slash', async () => {
+      await runOn('/v2/netpols/')
+
+      expect(mockUuidv4).not.toHaveBeenCalled()
+    })
   })
 
   describe('write requests', () => {

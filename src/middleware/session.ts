@@ -189,7 +189,8 @@ export function sessionMiddleware(server: http.Server): RequestHandler {
     if (['patch', 'post', 'put', 'delete'].includes(req.method.toLowerCase())) {
       // Block all write operations when the API is locked (git migration completed)
       if (readOnlyStack?.locked) throw new ApiLockedError()
-      if (migratedPaths.some((pattern) => pattern.test(req.path))) return next()
+      const path = req.path.replace(/\/$/, '')
+      if (migratedPaths.some((pattern) => pattern.test(path))) return next()
 
       // bootstrap session stack with unique sessionId to manipulate data
       const sessionId = uuidv4() as string
