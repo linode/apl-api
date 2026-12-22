@@ -1,5 +1,5 @@
 import { mockDeep } from 'jest-mock-extended'
-import { AplCodeRepoResponse, AplServiceRequest, AplTeamSettingsRequest, App } from 'src/otomi-models'
+import { AplCodeRepoResponse, AplServiceRequest, AplTeamSettingsRequest, App, SessionUser } from 'src/otomi-models'
 import OtomiStack from 'src/otomi-stack'
 import { getAppList, loadSpec } from './app'
 import { BadRequestError, GitConflictError } from './error'
@@ -551,6 +551,27 @@ describe('getVersions', () => {
     expect(typeof result.api).toBe('string')
     expect(typeof result.console).toBe('string')
     expect(typeof result.values).toBe('string')
+  })
+})
+
+describe('getSession', () => {
+  // Dex's `sub` claim is base64(protobuf) of { user_id, conn_id }.
+  const localSub = 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs'
+  const externalSub = 'CgxzZXNzaW9uLXVzZXISDGV4dGVybmFsLWlkcA'
+
+  it.each([
+    ['a local user', { email: 'user@example.com', sub: localSub }, true],
+    ['a user from an external IdP', { email: 'user@example.com', sub: externalSub }, false],
+    ['the default platform admin', { email: 'platform-admin@dev.linode-apl.net', sub: localSub }, false],
+  ])('sets canResetPassword for %s', async (_case, user, expected) => {
+    const otomi = new OtomiStack()
+    await otomi.init()
+    otomi.git = mockDeep<Git>()
+    otomi.fileStore = new AppFileStore()
+    jest.mocked(require('src/middleware').getSessionStack).mockResolvedValue(otomi)
+    jest.spyOn(otomi as any, 'getObjStorageRegions').mockResolvedValue([])
+
+    expect((await otomi.getSession(user as SessionUser)).canResetPassword).toBe(expected)
   })
 })
 
