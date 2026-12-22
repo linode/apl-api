@@ -3,7 +3,7 @@ import { getSpec } from 'src/app'
 import Authz, { getTeamSelfServiceAuthz } from 'src/authz'
 import { OpenApiRequestExt } from 'src/otomi-models'
 import { authorize } from './authz'
-import { getSessionStack } from './session'
+import { resources } from 'src/resources'
 
 /**
  * Security handler for JWT-based authentication and authorization (groupAuthz scheme).
@@ -31,9 +31,7 @@ export async function groupAuthzSecurityHandler(req: Request, scopes: string[], 
   // Mark that security handler was called
   extReq.isSecurityHandler = true
 
-  // Get OtomiStack and set up user authz
-  const otomiStack = await getSessionStack(extReq.user.email)
-  extReq.user.authz = getTeamSelfServiceAuthz(extReq.user.teams, otomiStack)
+  extReq.user.authz = getTeamSelfServiceAuthz(extReq.user.teams, resources(extReq).teams)
 
   // Perform authorization check
   try {

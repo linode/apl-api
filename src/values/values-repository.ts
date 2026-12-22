@@ -50,6 +50,11 @@ export class ValuesRepository {
     return this.root.getCore()
   }
 
+  /** Root has its values loaded, and isn't locked by a git migration. */
+  get status(): { loaded: boolean; locked: boolean } {
+    return { loaded: this.root.isLoaded, locked: this.root.locked }
+  }
+
   /** The commit Root serves, and whether its checkout is corrupt. */
   get head(): { commitSha: string; corrupt: boolean } {
     return { commitSha: this.root.git.commitSha, corrupt: this.root.git.corrupt }

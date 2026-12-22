@@ -1,5 +1,5 @@
 export * from './authz'
 export * from './error'
 export * from './jwt'
-export * from './session'
+export * from './gate'
 export * from './security-handlers'

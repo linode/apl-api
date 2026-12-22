@@ -5,15 +5,15 @@ import { DEX_NO_GROUPS_SENTINEL } from 'src/clients/dexConstants'
 import { verifyJwt } from 'src/jwt-verification'
 import { getMockEmail, getMockGroups } from 'src/mocks'
 import { JWT, OpenApiRequestExt, SessionUser } from 'src/otomi-models'
-import OtomiStack from 'src/otomi-stack'
 import { cleanEnv } from 'src/validators'
-import { getSessionStack } from './session'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:jwt-middleware')
 
 const env = cleanEnv({})
 
-export function getUser(user: JWT, otomi: OtomiStack): SessionUser {
+/** Team groups only count for teams that exist: users can be in a team-* group before its team is created. */
+export function getUser(user: JWT, teamIds: string[]): SessionUser {
   const sessionUser: SessionUser = {
     ...user,
     teams: [],
@@ -40,13 +40,7 @@ export function getUser(user: JWT, otomi: OtomiStack): SessionUser {
     // if in team-(not admin), remove 'team-' prefix
     const teamId = group.substring(5)
     if (group.substring(0, 5) === 'team-' && group !== 'team-admin' && !sessionUser.teams.includes(teamId)) {
-      // we might be assigned team-* without that team yet existing in the values, so ignore those
-      if (otomi.isLoaded) {
-        const exists = otomi.getTeamIds().includes(teamId)
-        if (exists) {
-          sessionUser.teams.push(teamId)
-        }
-      }
+      if (teamIds.includes(teamId)) sessionUser.teams.push(teamId)
     }
   })
   return sessionUser
@@ -55,7 +49,7 @@ export function getUser(user: JWT, otomi: OtomiStack): SessionUser {
 export function jwtMiddleware(): RequestHandler {
   return async function nextHandler(req: OpenApiRequestExt, res, next): Promise<any> {
     const token = req.header('Authorization')
-    const otomi = await getSessionStack() // we can use the readonly version
+    const teamIds = resources(req).teams.ids()
 
     // Development mode - bypass real JWT verification
     if (env.isDev) {
@@ -66,7 +60,7 @@ export function jwtMiddleware(): RequestHandler {
           roles: [],
           sub: 'mock-sub-value',
         },
-        otomi,
+        teamIds,
       )
       return next()
     }
@@ -84,7 +78,7 @@ export function jwtMiddleware(): RequestHandler {
       // Extract user info from verified payload
       const { email, roles, groups, sub, authTime } = payload
 
-      req.user = getUser({ email, roles: roles || [], groups: groups || [], sub, authTime }, otomi)
+      req.user = getUser({ email, roles: roles || [], groups: groups || [], sub, authTime }, teamIds)
 
       return next()
     } catch (error: any) {

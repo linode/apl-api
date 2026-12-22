@@ -369,11 +369,4 @@ export class FileStore {
     }
     return Array.from(teamIds).sort()
   }
-
-  // Copy from another FileStore
-  copyFrom(other: FileStore): void {
-    for (const filePath of other.keys()) {
-      this.store.set(filePath, other.get(filePath)!)
-    }
-  }
 }

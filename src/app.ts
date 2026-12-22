@@ -11,17 +11,14 @@ import { default as Authz } from 'src/authz'
 import { waitForJwksReady } from 'src/jwt-verification'
 import {
   errorMiddleware,
-  getIo,
-  getSessionStack,
   groupAuthzSecurityHandler,
   jwtMiddleware,
   onResponseValidationError,
-  sessionMiddleware,
+  gateMiddleware,
 } from 'src/middleware'
 import { apiRateLimiter, authRateLimiter } from 'src/middleware/rate-limit'
 import { setMockIdx } from 'src/mocks'
 import { AplResponseObject, OpenAPIDoc, Schema, SealedSecretManifestResponse } from 'src/otomi-models'
-import { default as OtomiStack } from 'src/otomi-stack'
 import { createResources, Resources } from 'src/resources'
 import { Catalogs } from 'src/resources/catalogs'
 import { getSanitizedErrorMessage, getValuesSchema } from 'src/utils'
@@ -33,6 +30,8 @@ import {
   EXPRESS_PAYLOAD_LIMIT,
   TRUST_PROXY,
 } from 'src/validators'
+import { createSocketServer, getIo } from 'src/socket'
+import { Root } from 'src/values/root'
 import { ValuesRepository } from 'src/values/values-repository'
 import swaggerUi from 'swagger-ui-express'
 import { getBuildStatus, getSealedSecretStatus, getServiceStatus, getWorkloadStatus } from './k8s-operations'
@@ -55,20 +54,18 @@ type OtomiSpec = {
 
 // get the latest commit from Git and checks it against the local values
 // runs from setInterval: a rejection here would stop the process
-const checkAgainstGit = async () => {
+const checkAgainstGit = async (root: Root) => {
   try {
-    const otomiStack = await getSessionStack()
-    await otomiStack.updateGitConfig()
-    await otomiStack.refreshGitClient()
-    await otomiStack.requestSync()
+    await root.updateGitConfig()
+    await root.refreshGitClient()
+    await root.requestSync()
   } catch (e) {
     console.warn(`Git check failed, retried on next check: ${getSanitizedErrorMessage(e)}`)
   }
 }
 
-const resourceStatus = async ({ workloads, builds, aplServices, sealedSecrets }: Resources, errorSet) => {
-  const otomiStack = await getSessionStack()
-  if (!otomiStack.isLoaded) {
+const resourceStatus = async ({ session, workloads, builds, aplServices, sealedSecrets }: Resources, errorSet) => {
+  if (!session.apiStatus().loaded) {
     debug('Values are not loaded yet')
     return
   }
@@ -143,7 +140,9 @@ const cloneCatalogRepositories = async (catalogs: Catalogs): Promise<void> => {
   }
 }
 
-export async function initApp(inOtomiStack?: OtomiStack) {
+/** Tests pass their own Root; the server creates one and clones the values repository after it listens. */
+export async function initApp(inRoot?: Root) {
+  const root = inRoot ?? new Root()
   // Only create lightship in production (not in tests)
   const lightship = env.isTest ? null : createLightship()
   const app = express()
@@ -198,15 +197,15 @@ export async function initApp(inOtomiStack?: OtomiStack) {
   if (!env.isTest) {
     const gitCheckVersionInterval = env.CHECK_LATEST_COMMIT_INTERVAL * 60 * 1000
     setInterval(async function () {
-      await checkAgainstGit()
+      await checkAgainstGit(root)
     }, gitCheckVersionInterval)
   }
   // Store authz in app.locals so handlers can access it
   app.locals.authz = authz
-  const resources = createResources(new ValuesRepository(inOtomiStack ?? (await getSessionStack())))
+  const resources = createResources(new ValuesRepository(root))
   app.locals.resources = resources
   let server: Server | undefined
-  if (!inOtomiStack && !env.isTest) {
+  if (!inRoot && !env.isTest) {
     // This prevents JWT verification failures during startup
     // Skip JWKS check in development mode to allow local development without Dex
     if (!env.isDev) {
@@ -224,8 +223,7 @@ export async function initApp(inOtomiStack?: OtomiStack) {
 
         // Initialize git, warm catalog cache, and then start periodic refresh in one sequenced background task
         void (async () => {
-          const sessionStack = await getSessionStack()
-          await sessionStack.initGit()
+          await root.initGit()
           void cloneCatalogRepositories(resources.catalogs)
 
           if (!catalogRefreshInterval) {
@@ -264,7 +262,8 @@ export async function initApp(inOtomiStack?: OtomiStack) {
       }
     }, emitResourceStatusInterval)
   }
-  app.use(sessionMiddleware(server as Server))
+  if (!env.isTest && server) createSocketServer(server)
+  app.use(gateMiddleware())
 
   // Install OpenApiValidator middleware
   app.use(
