@@ -2,16 +2,10 @@ import { Request } from 'express'
 import {
   AplBuildRequest,
   AplBuildResponse,
-  AplCodeRepoRequest,
-  AplCodeRepoResponse,
   AplNetpolRequest,
   AplNetpolResponse,
-  AplPolicyRequest,
-  AplPolicyResponse,
   AplServiceRequest,
   AplServiceResponse,
-  AplWorkloadRequest,
-  AplWorkloadResponse,
   SealedSecretManifestRequest,
   SealedSecretManifestResponse,
 } from 'src/otomi-models'
@@ -19,10 +13,16 @@ import { ValuesRepository } from 'src/values/values-repository'
 import { Apps } from './apps'
 import { buildRules } from './builds'
 import { Catalogs } from './catalogs'
+import { CloudShells } from './cloudshells'
 import { CodeRepos } from './coderepos'
+import { Dashboard } from './dashboard'
 import { netpolRules } from './netpols'
+import { Kubernetes } from './kubernetes'
+import { Maintenance } from './maintenance'
 import { NamespaceSealedSecrets } from './namespace-sealedsecrets'
+import { Policies } from './policies'
 import { SealedSecrets } from './sealedsecrets'
+import { Session } from './session'
 import { serviceRules } from './services'
 import { Settings } from './settings'
 import { TeamResource, TeamResources } from './team-resources'
@@ -35,15 +35,20 @@ export interface Resources {
   aplServices: TeamResource<AplServiceRequest, AplServiceResponse>
   builds: TeamResource<AplBuildRequest, AplBuildResponse>
   catalogs: Catalogs
-  codeRepos: TeamResource<AplCodeRepoRequest, AplCodeRepoResponse>
+  cloudShells: CloudShells
+  codeRepos: CodeRepos
+  dashboard: Dashboard
+  kubernetes: Kubernetes
+  maintenance: Maintenance
   namespaceSealedSecrets: NamespaceSealedSecrets
   netpols: TeamResource<AplNetpolRequest, AplNetpolResponse>
-  policies: TeamResource<AplPolicyRequest, AplPolicyResponse>
+  policies: Policies
   sealedSecrets: TeamResource<SealedSecretManifestRequest, SealedSecretManifestResponse>
+  session: Session
   settings: Settings
   teams: Teams
   users: Users
-  workloads: TeamResource<AplWorkloadRequest, AplWorkloadResponse>
+  workloads: Workloads
 }
 
 export function createResources(values: ValuesRepository): Resources {
@@ -57,11 +62,16 @@ export function createResources(values: ValuesRepository): Resources {
       buildRules((name) => values.isAppEnabled(name)),
     ),
     catalogs: new Catalogs(values),
+    cloudShells: new CloudShells(values),
     codeRepos: new CodeRepos(values),
+    dashboard: new Dashboard(values),
+    kubernetes: new Kubernetes(values),
+    maintenance: new Maintenance(values),
     namespaceSealedSecrets: new NamespaceSealedSecrets(values),
     netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
-    policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
+    policies: new Policies(values),
     sealedSecrets: new SealedSecrets(values),
+    session: new Session(values),
     settings: new Settings(values),
     teams: new Teams(values),
     users: new Users(values),

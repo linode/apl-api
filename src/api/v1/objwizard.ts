@@ -11,8 +11,6 @@ const debug = Debug('otomi:api:v1:objwizard')
  */
 export const createObjWizard = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   debug('createObjWizard')
-  const v = await req.otomi.createObjWizard(req.body as ObjWizard, (settings) =>
-    resources(req).settings.edit(req.user.email, 'obj', settings),
-  )
+  const v = await resources(req).settings.createObjWizard(req.user.email, req.body as ObjWizard)
   res.json(v)
 }

@@ -15,8 +15,6 @@ jest.mock('@linode/api-v4', () => ({
 
 import { createBucket, createObjectStorageKeys, ObjectStorageKey, setToken } from '@linode/api-v4'
 import { OtomiError } from 'src/error'
-import { ObjWizard } from 'src/otomi-models'
-import OtomiStack from 'src/otomi-stack'
 import { defineClusterId, ObjectStorageClient } from './wizardUtils'
 
 describe('ObjectStorageClient', () => {
@@ -37,13 +35,6 @@ describe('ObjectStorageClient', () => {
   describe('createObjectStorageBucket', () => {
     const label = 'test-bucket'
     const region = 'us-east'
-    let otomiStack: OtomiStack
-    const domainSuffix = 'dev.linode-apl.net'
-    beforeEach(async () => {
-      otomiStack = new OtomiStack()
-      await otomiStack.init()
-    })
-
     afterEach(() => {
       jest.restoreAllMocks()
     })
@@ -119,17 +110,6 @@ describe('ObjectStorageClient', () => {
       clusterId = defineClusterId(settings.cluster?.name)
 
       expect(clusterId).toBe(undefined)
-    })
-
-    test('should return error when cluster name is undefined', async () => {
-      const data = { apiToken: 'some-token', regionId: 'us-east', label: 'my-cluster' }
-      jest.spyOn(otomiStack, 'getSettings').mockResolvedValue({
-        cluster: { domainSuffix, provider: 'linode' },
-      } as any)
-      const result: ObjWizard = await otomiStack.createObjWizard(data, jest.fn())
-
-      expect(result.status).toBe('error')
-      expect(result.errorMessage).toBe('Cluster name is not found.')
     })
   })
 

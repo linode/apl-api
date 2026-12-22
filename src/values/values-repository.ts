@@ -1,8 +1,8 @@
 import Debug from 'debug'
 import { ApiLockedError, GitConflictError } from 'src/error'
 import { Git } from 'src/git'
-import { getResourceFilePath } from 'src/fileStore/file-map'
-import { AplKind, AplObject, GitConfig } from 'src/otomi-models'
+import { getResourceFilePath, getSettingsFileMaps } from 'src/fileStore/file-map'
+import { AplKind, AplObject, Core, GitConfig } from 'src/otomi-models'
 import { getSanitizedErrorMessage } from 'src/utils'
 import { Root } from './root'
 import { Worktree, WorktreeWriter } from './worktree'
@@ -42,12 +42,36 @@ export class ValuesRepository {
     return Array.from(this.root.fileStore.getPlatformResourcesByKind(kind).values())
   }
 
+  getNamespacesWithSealedSecrets(): string[] {
+    return this.root.fileStore.getNamespacesWithSealedSecrets()
+  }
+
+  getCore(): Core {
+    return this.root.getCore()
+  }
+
+  /** The commit Root serves, and whether its checkout is corrupt. */
+  get head(): { commitSha: string; corrupt: boolean } {
+    return { commitSha: this.root.git.commitSha, corrupt: this.root.git.corrupt }
+  }
+
   getTeamIds(): string[] {
     return this.root.fileStore.getTeamIds()
   }
 
+  /** The values stored for a platform app. */
+  getAppValues(name: string): Record<string, any> | undefined {
+    return this.root.fileStore.get(getResourceFilePath('AplApp', name))?.spec
+  }
+
   isAppEnabled(name: string): boolean {
-    return Boolean(this.root.fileStore.get(getResourceFilePath('AplApp', name))?.spec?.enabled)
+    return Boolean(this.getAppValues(name)?.enabled)
+  }
+
+  /** A platform setting as stored, so without its secrets. */
+  getSetting(settingId: string): Record<string, any> | undefined {
+    const fileMap = getSettingsFileMaps('').get(settingId)
+    return fileMap && this.getPlatformResources(fileMap.kind)[0]?.spec
   }
 
   get gitConfig(): GitConfig {

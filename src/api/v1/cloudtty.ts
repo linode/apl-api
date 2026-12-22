@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v1:cloudtty')
 
@@ -12,7 +13,7 @@ export const connectCloudtty = async (req: OpenApiRequestExt, res: Response): Pr
   const sessionUser = req.user
   debug(`connectCloudtty - ${sessionUser.email} - ${sessionUser.sub}`)
   const { teamId } = req.query as { teamId: string }
-  const v = await req.otomi.connectCloudtty(teamId, sessionUser)
+  const v = await resources(req).cloudShells.connect(teamId, sessionUser)
   res.json(v)
 }
 
@@ -24,6 +25,6 @@ export const deleteCloudtty = async (req: OpenApiRequestExt, res: Response): Pro
   const sessionUser = req.user
   debug(`deleteCloudtty - ${sessionUser.email} - ${sessionUser.sub}`)
   const { teamId } = req.query as { teamId: string }
-  await req.otomi.deleteCloudtty(teamId, sessionUser)
+  await resources(req).cloudShells.delete(teamId, sessionUser)
   res.json({})
 }
