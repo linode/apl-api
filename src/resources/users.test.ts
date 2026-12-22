@@ -26,6 +26,7 @@ jest.mock('src/clients/dexClient', () => ({
   terminateSessionsByUser: (...args: any[]) => mockTerminateSessionsByUser(...args),
   verifyDexPassword: (...args: any[]) => mockVerifyDexPassword(...args),
   decodeDexUserId: jest.requireActual('src/clients/dexClient').decodeDexUserId,
+  isLocalDexSubject: jest.requireActual('src/clients/dexClient').isLocalDexSubject,
   withDexGroupLock: jest.requireActual('src/clients/dexClient').withDexGroupLock,
   DexProvisionError: class DexProvisionError extends Error {},
 }))
@@ -951,6 +952,10 @@ describe('Users', () => {
       await expect(users.delete('uuid-4')).rejects.toThrow()
     })
 
+    // Dex's `sub` claim is base64(protobuf) of { user_id, conn_id }.
+    const localUser: SessionUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
+    const externalUser: SessionUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISDGV4dGVybmFsLWlkcA' }
+
     it('logout calls Dex TerminateSessionsByUser with the decoded raw Dex user id', async () => {
       // Dex's `sub` claim is base64(protobuf) of { user_id: 'session-user', conn_id: 'local' }.
       const dexUser = { ...sessionUser, sub: 'CgxzZXNzaW9uLXVzZXISBWxvY2Fs' }
@@ -1009,7 +1014,7 @@ describe('Users', () => {
     it('resetOwnPassword rejects with 401 and applies no change when the current password is wrong', async () => {
       mockVerifyDexPassword.mockResolvedValueOnce(false)
 
-      await expect(users.resetOwnPassword(sessionUser, 'wrong-pw', 'brand-new-password')).rejects.toMatchObject({
+      await expect(users.resetOwnPassword(localUser, 'wrong-pw', 'brand-new-password')).rejects.toMatchObject({
         code: 400,
       })
 
@@ -1017,7 +1022,7 @@ describe('Users', () => {
     })
 
     it('resetOwnPassword rejects a new password identical to the current one, before verifying it or touching Dex', async () => {
-      await expect(users.resetOwnPassword(sessionUser, 'same-password', 'same-password')).rejects.toThrow()
+      await expect(users.resetOwnPassword(localUser, 'same-password', 'same-password')).rejects.toThrow()
 
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
       expect(mockTerminateSessionsByUser).not.toHaveBeenCalled()
@@ -1025,16 +1030,26 @@ describe('Users', () => {
     })
 
     it('resetOwnPassword rejects a new password shorter than 8 characters before verifying the current one', async () => {
-      await expect(users.resetOwnPassword(sessionUser, 'correct-current-pw', 'short')).rejects.toThrow()
+      await expect(users.resetOwnPassword(localUser, 'correct-current-pw', 'short')).rejects.toThrow()
 
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
       expect(mockUpdateDexPassword).not.toHaveBeenCalled()
     })
 
     it('resetOwnPassword rejects a new password over 72 bytes before verifying the current one', async () => {
-      await expect(users.resetOwnPassword(sessionUser, 'correct-current-pw', 'a'.repeat(73))).rejects.toThrow()
+      await expect(users.resetOwnPassword(localUser, 'correct-current-pw', 'a'.repeat(73))).rejects.toThrow()
 
       expect(mockVerifyDexPassword).not.toHaveBeenCalled()
+    })
+
+    it('resetOwnPassword rejects a user from an external IdP without touching Dex', async () => {
+      await expect(
+        users.resetOwnPassword(externalUser, 'correct-current-pw', 'brand-new-password'),
+      ).rejects.toMatchObject({ code: 403 })
+
+      expect(mockVerifyDexPassword).not.toHaveBeenCalled()
+      expect(mockTerminateSessionsByUser).not.toHaveBeenCalled()
+      expect(mockUpdateDexPassword).not.toHaveBeenCalled()
     })
 
     it('resetOwnPassword rejects for the default platform admin, whose password is a Dex staticPassword, not a storage record', async () => {
