@@ -2291,20 +2291,6 @@ components:
       required: true
       schema:
         $ref: 'definitions.yaml#/idName'
-    knowledgeBaseParams:
-      name: knowledgeBaseName
-      in: path
-      description: Name of the knowledge base
-      required: true
-      schema:
-        $ref: 'definitions.yaml#/idName'
-    agentParams:
-      name: agentName
-      in: path
-      description: Name of the agent
-      required: true
-      schema:
-        $ref: 'definitions.yaml#/idName'
   securitySchemes:
     groupAuthn:
       type: apiKey
@@ -2424,66 +2410,6 @@ components:
             phase:
               type: string
       required:
-        - status
-    AplAIModel:
-      type: object
-      properties:
-        kind:
-          type: string
-          enum: [AplAIModel]
-        spec:
-          $ref: 'aiModel.yaml#/AplAIModelSpec'
-      required:
-        - kind
-        - spec
-    AplAIModelResponse:
-      type: object
-      properties:
-        kind:
-          type: string
-          enum: [AplAIModel]
-        spec:
-          $ref: 'aiModel.yaml#/AplAIModelSpec'
-        metadata:
-          $ref: '#/components/schemas/aplMetadata/properties/metadata'
-        status:
-          $ref: '#/components/schemas/aplStatusResponse/properties/status'
-      required:
-        - kind
-        - spec
-        - metadata
-        - status
-    AplAgent:
-      type: object
-      properties:
-        kind:
-          type: string
-          enum: [AkamaiAgent]
-        spec:
-          $ref: 'agent.yaml#/AplAgentSpec'
-      required:
-        - kind
-        - spec
-    AplAgentRequest:
-      allOf:
-        - $ref: '#/components/schemas/AplAgent'
-        - $ref: '#/components/schemas/aplMetadata'
-    AplAgentResponse:
-      type: object
-      properties:
-        kind:
-          type: string
-          enum: [AkamaiAgent]
-        spec:
-          $ref: 'agent.yaml#/AplAgentSpec'
-        metadata:
-          $ref: '#/components/schemas/aplTeamMetadata/properties/metadata'
-        status:
-          $ref: '#/components/schemas/aplStatusResponse/properties/status'
-      required:
-        - kind
-        - spec
-        - metadata
         - status
     AplBuild:
       type: object
@@ -2614,38 +2540,6 @@ components:
           enum: [AplTeamCodeRepo]
         spec:
           $ref: 'codeRepo.yaml#/AplCodeRepoSpec'
-        metadata:
-          $ref: '#/components/schemas/aplTeamMetadata/properties/metadata'
-        status:
-          $ref: '#/components/schemas/aplStatusResponse/properties/status'
-      required:
-        - kind
-        - spec
-        - metadata
-        - status
-    AplKnowledgeBase:
-      type: object
-      properties:
-        kind:
-          type: string
-          enum: [AkamaiKnowledgeBase]
-        spec:
-          $ref: 'knowledgeBase.yaml#/AplKnowledgeBaseSpec'
-      required:
-        - kind
-        - spec
-    AplKnowledgeBaseRequest:
-      allOf:
-        - $ref: '#/components/schemas/AplKnowledgeBase'
-        - $ref: '#/components/schemas/aplMetadata'
-    AplKnowledgeBaseResponse:
-      type: object
-      properties:
-        kind:
-          type: string
-          enum: [AkamaiKnowledgeBase]
-        spec:
-          $ref: 'knowledgeBase.yaml#/AplKnowledgeBaseSpec'
         metadata:
           $ref: '#/components/schemas/aplTeamMetadata/properties/metadata'
         status:
@@ -2854,8 +2748,6 @@ components:
         - metadata
         - status
 
-    Agent:
-      $ref: 'agent.yaml#/Agent'
     App:
       $ref: 'app.yaml#/App'
     AppEnabled:
@@ -2880,8 +2772,6 @@ components:
       $ref: 'dashboard.yaml#/Dashboard'
     K8sService:
       $ref: 'k8s.yaml#/K8sService'
-    KnowledgeBase:
-      $ref: 'knowledgeBase.yaml#/KnowledgeBase'
     Kubecfg:
       $ref: 'kubecfg.yaml#/Kubecfg'
     K8sVersion:
@@ -2928,8 +2818,6 @@ components:
       $ref: 'testrepoconnect.yaml#/TestRepoConnect'
     InternalRepoUrls:
       $ref: 'internalRepoUrls.yaml#/InternalRepoUrls'
-    AIModel:
-      $ref: 'aiModel.yaml#/AIModel'
     Team:
       $ref: 'team.yaml#/Team'
     TeamAuthz:
