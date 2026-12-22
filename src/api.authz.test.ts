@@ -72,6 +72,7 @@ beforeAll(async () => {
 describe('API authz tests', () => {
   let app: Express
   const usersResource = () => (app.locals.resources as Resources).users
+  const policiesResource = () => (app.locals.resources as Resources).policies
   let otomiStack: OtomiStack
   let agent: TestAgent
 
@@ -491,7 +492,7 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can update policies', async () => {
-      jest.spyOn(otomiStack, 'editPolicy').mockResolvedValue(data as any)
+      jest.spyOn(policiesResource(), 'replace').mockResolvedValue({ spec: data } as any)
       await agent
         .put('/v1/teams/team1/policies/disallow-selinux')
         .send(data)

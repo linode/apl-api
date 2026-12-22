@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { GitConfig, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:git')
 
@@ -11,7 +12,7 @@ const debug = Debug('otomi:api:v2:git')
 export const getGitSettings = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   debug('getGitSettings')
 
-  const gitSettings = await req.otomi.getGitSettings()
+  const gitSettings = await resources(req).settings.gitSettings()
 
   res.json(gitSettings)
 }
@@ -32,7 +33,7 @@ export const migrateGit = async (req: OpenApiRequestExt, res: Response): Promise
   // Validate new remote connectivity; returns true if remote already has content
   let remoteHasContent: boolean
   try {
-    remoteHasContent = await req.otomi.git.testRemoteConnection(newGitConfig)
+    remoteHasContent = await resources(req).settings.testGitRemote(newGitConfig)
   } catch (e: any) {
     if (e.message.includes('not found')) {
       const error = { message: `Cannot connect to new git remote`, statusCode: 404 }
@@ -46,7 +47,7 @@ export const migrateGit = async (req: OpenApiRequestExt, res: Response): Promise
   }
 
   // Write config and push to new remote
-  await req.otomi.migrateGitSettings(newGitConfig, remoteHasContent)
+  await resources(req).settings.migrateGit(req.user.email, newGitConfig, remoteHasContent)
 
   res.status(200).end()
 }

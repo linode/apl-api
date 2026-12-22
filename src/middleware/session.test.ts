@@ -123,7 +123,7 @@ type SessionModule = typeof import('./session')
 const createRequest = (method: string): OpenApiRequestExt =>
   ({
     method,
-    path: '/v2/catalogs/test-catalog',
+    path: '/v2/cloudtty',
     user: {
       email: 'platform-admin@example.com',
     },
@@ -407,6 +407,13 @@ describe('session middleware', () => {
       '/v2/user/reset-password',
       '/v1/settings/dns',
       '/v1/objwizard',
+      '/v1/apps/admin',
+      '/v1/apps/admin/loki',
+      '/v1/teams/demo/policies/allowed-image-repositories',
+      '/v2/catalogs',
+      '/v2/catalogs/charts',
+      '/v2/catalogs/refresh',
+      '/v2/git',
       '/v2/namespaces/argocd/sealedsecrets',
       '/v2/namespaces/argocd/sealedsecrets/db',
       '/v2/teams/demo/netpols',

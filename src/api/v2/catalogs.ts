@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { AplCatalogRequest, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:catalogs')
 
@@ -10,12 +11,7 @@ const debug = Debug('otomi:api:v2:catalogs')
  */
 export const getAllAplCatalogs = (req: OpenApiRequestExt, res: Response): void => {
   debug('getAllCatalogs')
-  const { enabled } = req.query
-  const filter = {}
-  if (enabled !== undefined) {
-    filter['enabled'] = enabled
-  }
-  const v = req.otomi.getAllAplCatalogs(filter)
+  const v = resources(req).catalogs.list(req.query.enabled as boolean | undefined)
   res.json(v)
 }
 
@@ -25,6 +21,6 @@ export const getAllAplCatalogs = (req: OpenApiRequestExt, res: Response): void =
  */
 export const createAplCatalog = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   debug('createCatalog')
-  const data = await req.otomi.createAplCatalog(req.body as AplCatalogRequest)
+  const data = await resources(req).catalogs.create(req.user.email, req.body as AplCatalogRequest)
   res.json(data)
 }
