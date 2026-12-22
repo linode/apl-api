@@ -2,7 +2,7 @@ import { createMongoAbility, MongoAbility, Subject, subject } from '@casl/abilit
 import Debug from 'debug'
 import { each, forIn, get, isEmpty } from 'lodash'
 import { Acl, AclAction, OpenAPIDoc, Schema, SessionUser, TeamAuthz, UserAuthz } from 'src/otomi-models'
-import OtomiStack from 'src/otomi-stack'
+import { Teams } from 'src/resources/teams'
 import { extract, flattenObject } from 'src/utils'
 
 const debug = Debug('otomi:authz')
@@ -212,7 +212,7 @@ export default class Authz {
   }
 }
 
-export const getTeamSelfServiceAuthz = (teams: Array<string>, otomi: OtomiStack): UserAuthz => {
+export const getTeamSelfServiceAuthz = (teams: Array<string>, teamResources: Teams): UserAuthz => {
   const permissionMap: UserAuthz = {}
 
   teams.forEach((teamId) => {
@@ -221,7 +221,7 @@ export const getTeamSelfServiceAuthz = (teams: Array<string>, otomi: OtomiStack)
 
     // Retrieve the selfService flags for the team.
     // Expected shape: { teamMembers: { createServices: boolean, editSecurityPolicies: boolean, ... } }
-    const selfServiceFlags = otomi.getTeamSelfServiceFlags(teamId)?.teamMembers
+    const selfServiceFlags = teamResources.selfServiceFlags(teamId)?.teamMembers
 
     // Initialize deniedAttributes for teamMembers as an empty array.
     authz.deniedAttributes.teamMembers = []

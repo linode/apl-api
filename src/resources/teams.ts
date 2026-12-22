@@ -6,6 +6,7 @@ import {
   AplTeamSettingsResponse,
   buildTeamObject,
   DeepPartial,
+  TeamSelfService,
   toTeamObject,
 } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
@@ -48,6 +49,16 @@ export class Teams {
       .map((name) => this.values.getTeamResource(kind, name, settings) as Response | undefined)
       .filter((team): team is Response => Boolean(team))
       .map(withoutPassword)
+  }
+
+  /** Every team folder, admin included. */
+  ids(): string[] {
+    return this.values.getTeamIds()
+  }
+
+  /** What the team's members may change themselves. */
+  selfServiceFlags(name: string): TeamSelfService | undefined {
+    return (this.values.getTeamResource(kind, name, settings) as Response | undefined)?.spec.selfService
   }
 
   get(name: string): Response {

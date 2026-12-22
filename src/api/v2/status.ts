@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:status')
 
@@ -10,5 +11,6 @@ const debug = Debug('otomi:api:v2:status')
  */
 export const getApiStatus = (req: OpenApiRequestExt, res: Response): void => {
   debug('getApiStatus')
-  res.json(req.otomi.getApiStatus())
+  const { locked } = resources(req).session.apiStatus()
+  res.json({ locked })
 }

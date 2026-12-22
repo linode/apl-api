@@ -1,7 +1,6 @@
 import { Request } from 'express'
 import { JSONSchema4 } from 'json-schema'
 import { components, operations, paths } from 'src/generated-schema'
-import OtomiStack from 'src/otomi-stack'
 
 export type App = components['schemas']['App']
 export type AppEnabled = components['schemas']['AppEnabled']
@@ -258,7 +257,6 @@ export interface OpenApiRequestExt extends OpenApiRequest, Session {
   user: SessionUser
   // Flag that indicates if experess-openapi middleware take up further authorization action
   isSecurityHandler?: boolean
-  otomi: OtomiStack
 }
 
 export interface Core {
