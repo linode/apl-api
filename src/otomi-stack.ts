@@ -5,18 +5,10 @@ import { CleanOptions } from 'simple-git'
 import { getRegions, ObjectStorageKeyRegions, Region, ResourcePage } from '@linode/api-v4'
 import { pathExists, unlink } from 'fs-extra'
 import { readFile } from 'fs/promises'
-import { isEqual, map, omit, pick, set, unset } from 'lodash'
+import { isEqual, map, pick, set, unset } from 'lodash'
 import { getAppList } from 'src/app'
 import { APL_SECRETS_NAMESPACE, GITEA_SECRETS_NAME, PLATFORM_SECRETS_NAME } from 'src/constants'
-import {
-  BadRequestError,
-  ForbiddenError,
-  GitConflictError,
-  HttpError,
-  NotExistError,
-  OtomiError,
-  ValidationError,
-} from 'src/error'
+import { BadRequestError, ForbiddenError, HttpError, NotExistError, OtomiError, ValidationError } from 'src/error'
 import { getSettingsFileMaps } from 'src/fileStore/file-map'
 import { FileStore } from 'src/fileStore/file-store'
 import getRepo, { getWorktreeRepo, Git } from 'src/git'
@@ -24,12 +16,9 @@ import { cleanAllSessions, getSessionStack, lockApi } from 'src/middleware'
 import {
   AplBuildResponse,
   AplCodeRepoResponse,
-  AplKind,
   AplNetpolResponse,
   AplPolicyResponse,
-  AplRecord,
   AplServiceResponse,
-  AplTeamObject,
   AplTeamSettingsResponse,
   AplWorkloadResponse,
   App,
@@ -45,19 +34,15 @@ import {
   Policies,
   Policy,
   SealedSecretManifestResponse,
-  Service,
-  ServiceSpec,
   Session,
   SessionUser,
   Settings,
   SettingsInfo,
-  Team,
   TeamSelfService,
   TestRepoConnect,
-  toTeamObject,
   WorkloadName,
 } from 'src/otomi-models'
-import { getSanitizedErrorMessage, getServiceUrl, getValuesSchema, removeBlankAttributes } from 'src/utils'
+import { getSanitizedErrorMessage, getValuesSchema } from 'src/utils'
 import {
   API_NAMESPACE,
   CATALOG_CACHE_PATH,
@@ -95,7 +80,6 @@ import {
   getCloudttyActiveTime,
   getKubernetesVersion,
   getSecretValues,
-  getTeamSecretsFromK8s,
   isK8sReachable,
   mergeCanaryServices,
   setApiStatusInConfigMap,
@@ -121,7 +105,6 @@ import {
   isProtectedHarborUser,
 } from './utils/harborUtils'
 import { isKnativeSupported } from './utils/k8sUtils'
-import { getV1ObjectFromApl } from './utils/manifests'
 import { ensureSealedSecretMetadata, extractSecretPaths, getSealedSecretsPEM } from './utils/sealedSecretUtils'
 import { defineClusterId, ObjectStorageClient } from './utils/wizardUtils'
 import KubeCfgGenerator from './kubecfg'
@@ -604,25 +587,6 @@ export default class OtomiStack {
     })
   }
 
-  getTeams(): Array<Team> {
-    const teams: Team[] = []
-    const teamIds = this.fileStore.getTeamIds()
-
-    for (const teamId of teamIds) {
-      const settingsFiles = this.fileStore.getTeamResourcesByKindAndTeamId('AplTeamSettingSet', teamId)
-      for (const [, content] of settingsFiles) {
-        // v1 format: return spec directly
-        const team = getV1ObjectFromApl(content as AplTeamSettingsResponse) as Team
-        if (team) {
-          team.name = team.name || teamId
-          teams.push(team as Team)
-        }
-      }
-    }
-
-    return teams
-  }
-
   getTeamIds(): string[] {
     return this.fileStore.getTeamIds()
   }
@@ -647,25 +611,6 @@ export default class OtomiStack {
     }
     unset(settingsResponse, 'spec.password') // Remove password from the response
     return settingsResponse
-  }
-
-  async saveTeamConfigItem(aplTeamObject: AplTeamObject): Promise<AplRecord> {
-    debug(
-      `Saving ${aplTeamObject.kind} ${aplTeamObject.metadata.name} for team ${aplTeamObject.metadata.labels['apl.io/teamId']}`,
-    )
-
-    const filePath = this.fileStore.setTeamResource(aplTeamObject)
-    await this.git.writeFile(filePath, aplTeamObject)
-
-    return { filePath, content: aplTeamObject }
-  }
-
-  async deleteTeamConfigItem(kind: AplKind, teamId: string, name: string): Promise<string> {
-    debug(`Removing ${kind} ${name} for team ${teamId}`)
-
-    const filePath = this.fileStore.deleteTeamResource(kind, teamId, name)
-    await this.git.removeFile(filePath)
-    return filePath
   }
 
   getTeamAplNetpols(teamId: string): AplNetpolResponse[] {
@@ -1045,81 +990,6 @@ export default class OtomiStack {
     return Array.from(files.values()) as AplServiceResponse[]
   }
 
-  /** A conflict means git holds changes the FileStore doesn't have yet, so Root syncs before the user retries. */
-  private async saveToGit(rootStack: OtomiStack): Promise<boolean> {
-    try {
-      return await this.git.save(this.editor!)
-    } catch (e) {
-      if (e instanceof GitConflictError) {
-        await rootStack
-          .requestSync()
-          .catch((err) => debug(`Sync after conflict failed: ${getSanitizedErrorMessage(err)}`))
-      }
-      throw e
-    }
-  }
-
-  async doDeployments(aplRecords: AplRecord[]): Promise<void> {
-    const rootStack = await getSessionStack()
-
-    try {
-      // Commit and push Git changes
-      const committed = await this.saveToGit(rootStack)
-      // nothing was committed, so these records can be older than what Root holds
-      if (!committed) return
-
-      for (const aplRecord of aplRecords) {
-        rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
-      }
-
-      rootStack.reloadAfterPublish()
-      debug(`Updated root stack values with ${this.sessionId} changes`)
-    } catch (e) {
-      e.message = getSanitizedErrorMessage(e)
-      throw e
-    }
-  }
-
-  async doDeployment(aplRecord: AplRecord): Promise<void> {
-    const rootStack = await getSessionStack()
-
-    try {
-      // Commit and push Git changes
-      const committed = await this.saveToGit(rootStack)
-      // nothing was committed, so these records can be older than what Root holds
-      if (!committed) return
-
-      rootStack.fileStore.set(aplRecord.filePath, aplRecord.content)
-
-      rootStack.reloadAfterPublish()
-      debug(`Updated root stack values with ${this.sessionId} changes`)
-    } catch (e) {
-      e.message = getSanitizedErrorMessage(e)
-      throw e
-    }
-  }
-
-  async doDeleteDeployment(filePaths: string[]): Promise<void> {
-    const rootStack = await getSessionStack()
-
-    try {
-      // Commit and push Git changes
-      const committed = await this.saveToGit(rootStack)
-      // nothing was committed, so these records can be older than what Root holds
-      if (!committed) return
-
-      for (const filePath of filePaths) {
-        rootStack.fileStore.delete(filePath)
-      }
-
-      rootStack.reloadAfterPublish()
-      debug(`Updated root stack values with ${this.sessionId} changes`)
-    } catch (e) {
-      e.message = getSanitizedErrorMessage(e)
-      throw e
-    }
-  }
-
   apiClient?: CoreV1Api
 
   getApiClient(): CoreV1Api {
@@ -1273,11 +1143,6 @@ export default class OtomiStack {
     )
   }
 
-  async getSecretsFromK8s(teamId: string): Promise<Array<string>> {
-    if (env.isDev && !(await isK8sReachable())) return []
-    return await getTeamSecretsFromK8s(`team-${teamId}`)
-  }
-
   async loadValues(): Promise<void> {
     debug('Loading values')
     await this.initRepo()
@@ -1331,52 +1196,6 @@ export default class OtomiStack {
     this.locked = false
     if (!env.isTest) {
       await setApiStatusInConfigMap(env.API_NAMESPACE, false)
-    }
-  }
-
-  async transformService(service: AplServiceResponse): Promise<Record<string, any>> {
-    const serviceSpec = service.spec
-    const serviceMeta = {
-      name: service.metadata.name,
-      teamId: service.metadata.labels['apl.io/teamId'],
-    }
-    const publicIngressFields = ['paths', 'type', 'ingressClassName', 'headers', 'useCname', 'cname']
-    const inService = omit(serviceSpec, publicIngressFields)
-
-    const { cluster, dns } = await this.getSettings(['cluster', 'dns'])
-    const managedByKnative = service.spec.ksvc?.predeployed ? true : false
-    const url = getServiceUrl({
-      name: service.metadata.name,
-      teamId: service.metadata.labels['apl.io/teamId'],
-      cluster,
-      dns,
-      managedByKnative,
-    })
-    return removeBlankAttributes({
-      ...serviceMeta,
-      ...inService,
-      ingress: {
-        ...pick(serviceSpec, publicIngressFields),
-        subdomain: url.subdomain,
-      },
-    })
-  }
-
-  convertDbServiceToValues(svc: Service): ServiceSpec {
-    const { name } = svc
-    const svcCommon = omit(svc, ['name', 'ingress', 'path'])
-    if (svc.ingress?.type === 'public') {
-      const { ingress } = svc
-      return {
-        name,
-        ...svcCommon,
-        ...pick(ingress, ['paths', 'tlsPass', 'ingressClassName', 'headers', 'useCname', 'cname']),
-      }
-    } else {
-      return {
-        name,
-        ...svcCommon,
-      }
     }
   }
 
