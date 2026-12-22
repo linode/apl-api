@@ -1,22 +1,14 @@
-import { ApiException, CoreV1Api, KubeConfig, V1Secret } from '@kubernetes/client-node'
+import { CoreV1Api, KubeConfig } from '@kubernetes/client-node'
 import Debug from 'debug'
 import { CleanOptions } from 'simple-git'
 
 import { getRegions, ObjectStorageKeyRegions, Region, ResourcePage } from '@linode/api-v4'
-import { existsSync, rmSync } from 'fs'
 import { pathExists, unlink } from 'fs-extra'
 import { readFile } from 'fs/promises'
-import { cloneDeep, isEmpty, isEqual, map, merge, omit, pick, set, unset } from 'lodash'
-import { getAppList, getAppSchema } from 'src/app'
+import { isEqual, map, omit, pick, set, unset } from 'lodash'
+import { getAppList } from 'src/app'
+import { APL_SECRETS_NAMESPACE, GITEA_SECRETS_NAME, PLATFORM_SECRETS_NAME } from 'src/constants'
 import {
-  APL_SECRETS_NAMESPACE,
-  GIT_DEFAULT_CONFIG,
-  GIT_LEGACY_CONFIG,
-  GITEA_SECRETS_NAME,
-  PLATFORM_SECRETS_NAME,
-} from 'src/constants'
-import {
-  AlreadyExists,
   BadRequestError,
   ForbiddenError,
   GitConflictError,
@@ -28,18 +20,12 @@ import {
 import { getSettingsFileMaps } from 'src/fileStore/file-map'
 import { FileStore } from 'src/fileStore/file-store'
 import getRepo, { getWorktreeRepo, Git } from 'src/git'
-import { cleanAllSessions, cleanSession, getSessionStack, lockApi } from 'src/middleware'
+import { cleanAllSessions, getSessionStack, lockApi } from 'src/middleware'
 import {
   AplBuildResponse,
-  AplCatalogChartResponse,
-  AplCatalogRequest,
-  AplCatalogResponse,
   AplCodeRepoResponse,
   AplKind,
   AplNetpolResponse,
-  AplObject,
-  AplPlatformObject,
-  AplPolicyRequest,
   AplPolicyResponse,
   AplRecord,
   AplServiceResponse,
@@ -47,11 +33,8 @@ import {
   AplTeamSettingsResponse,
   AplWorkloadResponse,
   App,
-  buildPlatformObject,
-  buildTeamObject,
   Cloudtty,
   Core,
-  DeepPartial,
   GitConfig,
   GiteaUserDeletion,
   GiteaUserDeletionResult,
@@ -71,7 +54,6 @@ import {
   Team,
   TeamSelfService,
   TestRepoConnect,
-  toPlatformObject,
   toTeamObject,
   WorkloadName,
 } from 'src/otomi-models'
@@ -142,8 +124,8 @@ import { isKnativeSupported } from './utils/k8sUtils'
 import { getV1ObjectFromApl } from './utils/manifests'
 import { ensureSealedSecretMetadata, extractSecretPaths, getSealedSecretsPEM } from './utils/sealedSecretUtils'
 import { defineClusterId, ObjectStorageClient } from './utils/wizardUtils'
-import { fetchWorkloadCatalog } from './utils/workloadUtils'
 import KubeCfgGenerator from './kubecfg'
+import { readGitConfig, readGitSettings } from './values/git-config'
 import { GIT_WORKTREES_PATH } from './values/worktree'
 
 interface ExcludedApp extends App {
@@ -252,7 +234,7 @@ export default class OtomiStack {
 
   async updateGitConfig(): Promise<void> {
     try {
-      this.gitConfig = await this.getGitConfig()
+      this.gitConfig = await readGitConfig()
     } catch {
       // Do not raise errors, but keep existing configuration
     }
@@ -286,7 +268,7 @@ export default class OtomiStack {
     // every editor gets their own folder to detect conflicts upon deploy
     const path = this.getRepoPath()
     if (!this.gitConfig) {
-      this.gitConfig = await this.getGitConfig()
+      this.gitConfig = await readGitConfig()
     }
 
     const maxRetries = env.GIT_INIT_MAX_RETRIES
@@ -317,7 +299,7 @@ export default class OtomiStack {
       await new Promise((resolve) => setTimeout(resolve, timeoutMs))
       // Re-read password from K8s in case ESO has just synced fresh credentials
       try {
-        this.gitConfig = await this.getGitConfig()
+        this.gitConfig = await readGitConfig()
       } catch {
         // K8s not reachable or secret absent — keep the current password
       }
@@ -469,7 +451,7 @@ export default class OtomiStack {
         // Apply otomi nodeSelector transformation if needed
         this.transformOtomiNodeSelector(settings)
         // Merge in Git configuration
-        set(settings, 'otomi.git', await this.getGitSettings())
+        set(settings, 'otomi.git', await readGitSettings())
       }
     } else {
       // No keys specified: fetch all settings
@@ -532,148 +514,6 @@ export default class OtomiStack {
         value,
       }))
       set(settings, 'otomi.nodeSelector', nodeSelectorArray)
-    }
-  }
-
-  async migrateGitSettings(params: GitConfig, remoteHasContent: boolean): Promise<void> {
-    const rootStack = await getSessionStack()
-    const { repoUrl, branch } = rootStack.gitConfig
-    const isDifferentRepo = repoUrl !== params.repoUrl || branch !== params.branch
-    if (isDifferentRepo) {
-      // Do not migrate on credential or identity change only
-      if (remoteHasContent) {
-        throw new BadRequestError(`Branch ${params.branch} in repository is not empty`)
-      }
-      if (!params.repoUrl.includes('git-server.git-server.svc.cluster.local')) {
-        // Deactivate the git-server app before pushing commit to new repo
-        const filePath = getResourceFilePath('AplApp', 'git-server')
-        const aplApp = this.fileStore.get(filePath)
-        if (aplApp && aplApp.spec?.enabled !== false) {
-          set(aplApp, 'spec.enabled', false)
-          await this.saveAppToggle(aplApp)
-        }
-      }
-      await this.commitAndPushMigration(params)
-    }
-    await this.storeGitConfig(params)
-  }
-
-  private async getClusterGitConfig(): Promise<Partial<GitConfig>> {
-    const api = this.getApiClient()
-    const decodedData = {}
-    const defaults: Partial<GitConfig> = {
-      password: '',
-    }
-    try {
-      const { data } = await api.readNamespacedSecret({
-        name: env.GIT_CONFIG_SECRET_NAME,
-        namespace: env.GIT_CONFIG_SECRET_NAMESPACE,
-      })
-      Object.entries(data || {}).forEach(([key, value]) => {
-        decodedData[key] = Buffer.from(value, 'base64').toString('utf-8')
-      })
-    } catch (error) {
-      if (process.env.NODE_ENV === 'development') {
-        debug('Could not read Git config from cluster, continuing with development defaults')
-        defaults.repoUrl = ''
-      } else if (!(error instanceof ApiException && error.code === 404)) {
-        throw error
-      }
-    }
-    return {
-      ...defaults,
-      ...decodedData,
-    }
-  }
-
-  /**
-   * Retrieves Git configuration from given values or the cluster (if available).
-   *
-   * Missing data is filled with defaults. Environment variables take precedence if set.
-   */
-  private async getGitConfig(inputConfig?: Partial<GitConfig>): Promise<GitConfig> {
-    let gitConfig
-    if (process.env.NODE_ENV === 'test' || env.GIT_REPO_URL?.startsWith('file://')) {
-      gitConfig = { password: '', ...GIT_DEFAULT_CONFIG, repoUrl: '' }
-    } else {
-      gitConfig = {
-        ...GIT_DEFAULT_CONFIG,
-        ...(inputConfig || (await this.getClusterGitConfig())),
-      }
-    }
-    if ([GIT_DEFAULT_CONFIG.repoUrl, GIT_LEGACY_CONFIG.repoUrl].includes(gitConfig.repoUrl) && !gitConfig.username) {
-      // On legacy (Gitea) and default configurations, assume otomi-admin login
-      gitConfig.username = 'otomi-admin'
-    }
-
-    const envConfig = {
-      branch: env.GIT_BRANCH,
-      email: env.GIT_EMAIL,
-      repoUrl: env.GIT_REPO_URL,
-      username: env.GIT_USER,
-      password: env.GIT_PASSWORD,
-    }
-    Object.entries(envConfig).forEach(([key, value]) => {
-      if (value) {
-        gitConfig[key] = value
-      }
-    })
-    return gitConfig
-  }
-
-  async getGitSettings(): Promise<{
-    repoUrl?: string
-    branch?: string
-    username?: string
-    email?: string
-  }> {
-    const gitConfig = await this.getGitConfig()
-    return pick(gitConfig, ['repoUrl', 'branch', 'username', 'email'])
-  }
-
-  private async storeGitConfig(gitConfig: GitConfig): Promise<void> {
-    const api = this.getApiClient()
-    const encodedData = {}
-    Object.entries(gitConfig).forEach(([key, value]) => {
-      if (value) {
-        encodedData[key] = Buffer.from(value).toString('base64')
-      }
-    })
-    const name = env.GIT_CONFIG_SECRET_NAME
-    const namespace = env.GIT_CONFIG_SECRET_NAMESPACE
-    const secret: V1Secret = {
-      metadata: {
-        name,
-        namespace,
-      },
-      data: encodedData,
-      type: 'Opaque',
-    }
-    try {
-      await api.createNamespacedSecret({ namespace, body: secret })
-    } catch (error) {
-      if (error instanceof ApiException && error.code === 409) {
-        await api.replaceNamespacedSecret({ namespace, name, body: secret })
-      } else {
-        throw error
-      }
-    }
-    this.gitConfig = await this.getGitConfig(gitConfig)
-
-    // validate the root stack instead of this one, which resets all sessions only if necessary
-    const rootStack = await getSessionStack()
-    rootStack.gitConfig = this.gitConfig
-    await rootStack.refreshGitClient()
-  }
-
-  private async commitAndPushMigration(newGitConfig: GitConfig): Promise<void> {
-    try {
-      await this.git.commit(this.editor!)
-      await this.git.pushToNewRemote(newGitConfig)
-      await cleanSession(this.sessionId!)
-    } catch (e) {
-      e.message = getSanitizedErrorMessage(e)
-      throw e
     }
   }
 
@@ -764,57 +604,6 @@ export default class OtomiStack {
     })
   }
 
-  async editApp(teamId: string, id: string, data: App): Promise<App> {
-    let app: App = this.getApp(id)
-    // Only merge editable data sections
-    const updatedValues = {
-      enabled: !!data.values?.enabled,
-      values: omit(data.values, ['enabled', '_rawValues']),
-      rawValues: (data.values?._rawValues as Record<string, any>) || undefined,
-    }
-    app = { ...app, ...updatedValues }
-
-    const filePath = getResourceFilePath('AplApp', id)
-    const aplApp = toPlatformObject('AplApp', id, { enabled: app.enabled, _rawValues: app.rawValues, ...app.values })
-    this.fileStore.set(filePath, aplApp)
-
-    await this.saveAdminApp(app)
-    await this.doDeployment({ filePath, content: aplApp })
-    return this.getApp(id)
-  }
-
-  canToggleApp(id: string): boolean {
-    const app = getAppSchema(id)
-    return app.properties!.enabled !== undefined
-  }
-
-  async toggleApps(teamId: string, ids: string[], enabled: boolean): Promise<void> {
-    const aplRecords = (
-      await Promise.all(
-        ids.map(async (id) => {
-          const orig = this.getApp(id)
-          if (orig && this.canToggleApp(id)) {
-            const filePath = getResourceFilePath('AplApp', id)
-            const aplApp = this.fileStore.get(filePath)
-            if (!aplApp) {
-              throw new NotExistError(`App ${id} not found`)
-            }
-            set(aplApp, 'spec.enabled', enabled)
-
-            await this.saveAppToggle(aplApp)
-            return { filePath, content: aplApp } as AplRecord
-          }
-          return undefined
-        }),
-      )
-    ).filter((record): record is AplRecord => record !== undefined)
-
-    if (aplRecords.length === 0) {
-      throw new Error(`Failed toggling apps ${ids.toString()}`)
-    }
-    await this.doDeployments(aplRecords)
-  }
-
   getTeams(): Array<Team> {
     const teams: Team[] = []
     const teamIds = this.fileStore.getTeamIds()
@@ -869,16 +658,6 @@ export default class OtomiStack {
     await this.git.writeFile(filePath, aplTeamObject)
 
     return { filePath, content: aplTeamObject }
-  }
-
-  async saveCatalog(data: AplPlatformObject): Promise<AplRecord> {
-    debug(`Saving catalog: ${data.metadata.name}`)
-
-    const content = toPlatformObject(data.kind, data.metadata.name, data.spec)
-    const filePath = this.fileStore.setPlatformResource(content)
-    await this.git.writeFile(filePath, content)
-
-    return { filePath, content }
   }
 
   async deleteTeamConfigItem(kind: AplKind, teamId: string, name: string): Promise<string> {
@@ -1171,33 +950,6 @@ export default class OtomiStack {
     return policy as AplPolicyResponse
   }
 
-  async editPolicy(teamId: string, policyId: string, data: Policy): Promise<Policy> {
-    const mergeObj = {
-      metadata: { name: policyId },
-      spec: data,
-    } as DeepPartial<AplPolicyRequest>
-    const mergedPolicy = await this.editAplPolicy(teamId, policyId, mergeObj)
-    return mergedPolicy.spec
-  }
-
-  async editAplPolicy(
-    teamId: string,
-    policyId: string,
-    data: AplPolicyRequest | DeepPartial<AplPolicyRequest>,
-    patch = false,
-  ): Promise<AplPolicyResponse> {
-    const existing = this.getAplPolicy(teamId, policyId)
-    const updatedSpec = patch
-      ? merge(cloneDeep(existing.spec), data.spec)
-      : ({ ...existing.spec, ...data.spec } as Policy)
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplPolicyResponse
-  }
-
   async getK8sVersion(): Promise<string> {
     return (await getKubernetesVersion()) as string
   }
@@ -1258,175 +1010,6 @@ export default class OtomiStack {
       throw new ForbiddenError('Cannot delete a cloud shell in a team you are not a member of.')
     }
     await this.getCloudTty().deleteTty(teamId, sessionUser)
-  }
-
-  private async fetchCatalog(
-    url: string,
-    helmChartsDir: string,
-    branch: string,
-    teamId?: string,
-    chartsPath?: string,
-    keepLocalClone: boolean = false,
-    forceRefresh: boolean = false,
-  ): Promise<{ url: string; helmCharts: any; catalog: any; chartsPath?: string }> {
-    const giteaValues = this.getApp('gitea').values
-    const { cluster } = await this.getSettings(['cluster'])
-    try {
-      const { helmCharts, catalog } = await fetchWorkloadCatalog(
-        url,
-        helmChartsDir,
-        branch,
-        giteaValues,
-        cluster?.domainSuffix,
-        teamId,
-        chartsPath,
-        forceRefresh,
-      )
-      return { url, helmCharts, catalog, chartsPath }
-    } catch (error) {
-      debug('Error fetching workload catalog')
-      return { url, helmCharts: [], catalog: [], chartsPath }
-    } finally {
-      if (!keepLocalClone && existsSync(helmChartsDir)) rmSync(helmChartsDir, { recursive: true, force: true })
-    }
-  }
-
-  getAllAplCatalogs(catalogFilter: { enabled?: boolean }): AplCatalogResponse[] {
-    const files = this.fileStore.getPlatformResourcesByKind('AplCatalog')
-    let catalogs = Array.from(files.values()) as AplCatalogResponse[]
-    if (catalogFilter.enabled !== undefined) {
-      catalogs = catalogs.filter((catalog) => catalog.spec.enabled === catalogFilter.enabled)
-    }
-    return catalogs
-  }
-
-  async createAplCatalog(data: AplCatalogRequest): Promise<AplCatalogResponse> {
-    if (this.fileStore.getPlatformResource('AplCatalog', data.metadata.name)) {
-      throw new AlreadyExists('AplCatalog name already exists')
-    }
-
-    const aplRecord = await this.saveCatalog(data)
-
-    await this.doDeployments([aplRecord])
-    const { repositoryUrl, branch, name, chartsPath } = data.spec
-    void this.getBYOWorkloadCatalog(repositoryUrl, branch, name, chartsPath as string | undefined, true).catch((e) =>
-      debug(`Unable to warm cache for catalog ${data.spec.name}`, e),
-    )
-    return aplRecord.content as AplCatalogResponse
-  }
-
-  getAplCatalog(name: string): AplCatalogResponse {
-    const catalog = this.fileStore.getPlatformResource('AplCatalog', name)
-    if (!catalog) {
-      throw new NotExistError(`AplCatalog with name: ${name} not found`)
-    }
-    return catalog as AplCatalogResponse
-  }
-
-  async editAplCatalog(
-    name: string,
-    data: AplCatalogRequest | DeepPartial<AplCatalogRequest>,
-    patch = false,
-  ): Promise<AplCatalogResponse> {
-    const existing = this.getAplCatalog(name)
-    const updatedSpec = patch ? merge(cloneDeep(existing.spec), data.spec) : { ...existing.spec, ...data.spec }
-    const platformObject = buildPlatformObject(existing.kind, existing.metadata.name, updatedSpec)
-
-    const aplRecord = await this.saveCatalog(platformObject)
-    const catalogResponse = aplRecord.content as AplCatalogResponse
-    await this.doDeployment(aplRecord)
-    try {
-      const { repositoryUrl, branch, name: catalogName, chartsPath } = catalogResponse.spec
-      void this.getBYOWorkloadCatalog(repositoryUrl, branch, catalogName, chartsPath as string | undefined, true)
-    } catch {
-      debug(`Unable to warm cache for catalog ${catalogResponse.spec.name}`)
-    }
-    return catalogResponse
-  }
-
-  async deleteAplCatalog(name: string): Promise<void> {
-    const filePath = this.fileStore.deletePlatformResource('AplCatalog', name)
-
-    await this.git.removeFile(filePath)
-    await this.doDeleteDeployment([filePath])
-    // delete the cached charts for this catalog
-    const cacheDir = `${env.CATALOG_CACHE_PATH}/${encodeURIComponent(name)}`
-    if (existsSync(cacheDir)) rmSync(cacheDir, { recursive: true, force: true })
-  }
-
-  async getBYOWorkloadCatalog(
-    url: string,
-    branch: string,
-    catalogName: string,
-    chartsPath?: string,
-    forceRefresh: boolean = false,
-  ): Promise<{ url: string; helmCharts: any; catalog: any; chartsPath?: string }> {
-    const encodedCatalogName = encodeURIComponent(catalogName)
-    const encodedBranch = encodeURIComponent(branch)
-    const helmChartsDir = `${env.CATALOG_CACHE_PATH}/${encodedCatalogName}/${encodedBranch}`
-
-    return this.fetchCatalog(url, helmChartsDir, branch, undefined, chartsPath, true, forceRefresh)
-  }
-
-  async refreshBYOCatalogCache(catalogName?: string): Promise<void> {
-    const catalogs = this.getAllAplCatalogs({ enabled: true })
-    const selectedCatalogs = catalogName ? catalogs.filter((catalog) => catalog.spec.name === catalogName) : catalogs
-
-    for (const catalog of selectedCatalogs) {
-      const { repositoryUrl, branch, name, chartsPath } = catalog.spec
-      await this.getBYOWorkloadCatalog(repositoryUrl, branch, name, chartsPath as string | undefined, true)
-    }
-  }
-
-  async getAplCatalogCharts(name: string): Promise<AplCatalogChartResponse[]> {
-    const catalog = this.getAplCatalog(name)
-    const { repositoryUrl, branch, name: catalogName, chartsPath } = catalog.spec
-    const { catalog: chartCatalog } = await this.getBYOWorkloadCatalog(
-      repositoryUrl,
-      branch,
-      catalogName,
-      chartsPath as string | undefined,
-    )
-    return (chartCatalog || []).map(
-      (chart: any) =>
-        toPlatformObject('AplCatalogChart', chart.name, [
-          { ...chart, chartsPath, branch, repositoryUrl },
-        ]) as unknown as AplCatalogChartResponse,
-    )
-  }
-
-  async getAplCatalogChart(name: string, chartName: string): Promise<AplCatalogChartResponse> {
-    const catalog = this.getAplCatalog(name)
-    const { repositoryUrl, branch, chartsPath } = catalog.spec
-    const giteaValues = this.getApp('gitea').values
-    const { cluster } = await this.getSettings(['cluster'])
-    const encodedCatalogName = encodeURIComponent(catalog.spec.name)
-    const encodedBranch = encodeURIComponent(branch)
-    const helmChartsDir = `${env.CATALOG_CACHE_PATH}/${encodedCatalogName}/${encodedBranch}`
-
-    try {
-      const singleChart =
-        (
-          await fetchWorkloadCatalog(
-            repositoryUrl,
-            helmChartsDir,
-            branch,
-            giteaValues,
-            cluster?.domainSuffix,
-            undefined,
-            chartsPath,
-          )
-        ).catalog.find((c) => c.name === chartName) || null
-
-      return toPlatformObject(
-        'AplCatalogChart',
-        chartName,
-        singleChart ? [{ ...singleChart, chartsPath, branch, repositoryUrl }] : [],
-      ) as unknown as AplCatalogChartResponse
-    } catch (error) {
-      debug(`Error fetching workload chart '${chartName}': ${error.message}`)
-      return toPlatformObject('AplCatalogChart', chartName, []) as unknown as AplCatalogChartResponse
-    }
   }
 
   getTeamAplWorkloads(teamId: string): AplWorkloadResponse[] {
@@ -1749,31 +1332,6 @@ export default class OtomiStack {
     if (!env.isTest) {
       await setApiStatusInConfigMap(env.API_NAMESPACE, false)
     }
-  }
-
-  async saveAppToggle(app: AplObject): Promise<void> {
-    const platformObject = buildPlatformObject('AplApp', app.metadata.name, app.spec)
-    const filePath = this.fileStore.setPlatformResource(platformObject)
-    await this.git.writeFile(filePath, platformObject)
-  }
-
-  async saveAdminApp(app: App): Promise<void> {
-    const { id, enabled, values, rawValues } = app
-    const spec: Record<string, any> = {
-      ...(values || {}),
-    }
-
-    if (!isEmpty(rawValues)) {
-      spec._rawValues = rawValues
-    }
-
-    if (this.canToggleApp(id)) {
-      spec.enabled = !!enabled
-    }
-
-    const aplPlatformObject = buildPlatformObject('AplApp', id, spec)
-    const filePath = this.fileStore.setPlatformResource(aplPlatformObject)
-    await this.git.writeFile(filePath, aplPlatformObject)
   }
 
   async transformService(service: AplServiceResponse): Promise<Record<string, any>> {

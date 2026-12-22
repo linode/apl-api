@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v1:apps')
 
@@ -20,9 +21,8 @@ export const getTeamApps = async (req: OpenApiRequestExt, res: Response): Promis
  * Toggle apps for a team
  */
 export const toggleApps = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
-  const { teamId } = req.params
   const { ids, enabled } = req.body
   debug('toggleApps')
-  await req.otomi.toggleApps(teamId, ids as string[], enabled as boolean)
+  await resources(req).apps.toggle(req.user.email, ids as string[], enabled as boolean)
   res.end()
 }

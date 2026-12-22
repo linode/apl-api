@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:catalogs:charts:chartname')
 
@@ -12,7 +13,7 @@ export const getAplCatalogsChart = async (req: OpenApiRequestExt, res: Response)
   const { catalogId, chartName } = req.params
   debug(`getAplCatalogChart(${catalogId}, ${chartName})`)
 
-  const data = await req.otomi.getAplCatalogChart(catalogId, chartName)
+  const data = await resources(req).catalogs.chart(catalogId, chartName)
 
   res.json(data)
 }
