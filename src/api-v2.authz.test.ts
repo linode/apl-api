@@ -218,8 +218,6 @@ describe('API V2 authz tests', () => {
     otomiStack = _otomiStack as jest.Mocked<OtomiStack>
 
     // Mock methods that need custom behavior
-    otomiStack.doDeleteDeployment = jest.fn().mockImplementation(() => Promise.resolve())
-    otomiStack.doDeployment = jest.fn().mockImplementation(() => Promise.resolve())
     otomiStack.fileStore.set('env/teams/team1/settings.yaml', {
       kind: 'AplTeamSettingSet',
       metadata: {

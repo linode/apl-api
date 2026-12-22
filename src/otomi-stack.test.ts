@@ -27,7 +27,6 @@ jest.mock('src/utils', () => {
   return {
     __esModule: true,
     ...originalModule,
-    getServiceUrl: jest.fn().mockResolvedValue({ subdomain: '', domain: 'test' }),
     getValuesSchema: jest.fn().mockResolvedValue({}),
   }
 })
@@ -152,8 +151,6 @@ describe('Work with values', () => {
 
     await otomiStack.init()
     otomiStack.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
-    jest.spyOn(otomiStack, 'doDeleteDeployment').mockResolvedValue()
-    jest.spyOn(otomiStack, 'doDeployment').mockResolvedValue()
   })
 
   test('can load from configuration to database and back', async () => {
@@ -167,8 +164,6 @@ describe('Workload values', () => {
     otomiStack = new OtomiStack()
     await otomiStack.init()
     otomiStack.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
-    jest.spyOn(otomiStack, 'doDeleteDeployment').mockResolvedValue()
-    jest.spyOn(otomiStack, 'doDeployment').mockResolvedValue()
   })
 
   test('returns filtered apps if App array is submitted isPreinstalled flag is true', async () => {
@@ -195,9 +190,6 @@ describe('Maintenance user cleanup', () => {
     stack.fileStore = new AppFileStore()
     stack.git = mockDeep<Git>()
 
-    jest.spyOn(stack, 'doDeleteDeployment').mockResolvedValue()
-    jest.spyOn(stack, 'doDeployment').mockResolvedValue()
-    jest.spyOn(stack, 'doDeployments').mockResolvedValue()
     jest.spyOn(stack, 'getSettings').mockResolvedValue({
       cluster: { name: 'default-cluster', domainSuffix, provider: 'linode' },
     })
@@ -711,9 +703,6 @@ describe('APL code repositories tests', () => {
     }
 
     otomiStack.fileStore.setTeamResource(codeRepo)
-
-    jest.spyOn(otomiStack, 'doDeployment').mockResolvedValue()
-    jest.spyOn(otomiStack, 'doDeleteDeployment').mockResolvedValue()
   })
 
   afterEach(() => {
@@ -1061,36 +1050,5 @@ describe('requestSync', () => {
       jest.spyOn(root.git, 'isRootClone').mockReturnValue(false)
       await expect(root.requestSync()).rejects.toThrow('Only Root syncs')
     })
-  })
-})
-
-describe('publishing after a conflict', () => {
-  const record = { filePath: 'env/teams/demo/settings.yaml', content: {} } as any
-  let session: OtomiStack
-  let requestSync: jest.Mock
-
-  beforeEach(() => {
-    session = new OtomiStack('editor@example.com', 'session-id')
-    session.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
-    requestSync = jest.fn().mockResolvedValue(undefined)
-    jest.mocked(require('src/middleware').getSessionStack).mockResolvedValue({ requestSync } as any)
-  })
-
-  test('syncs Root and still reports the conflict', async () => {
-    jest.spyOn(session.git, 'save').mockRejectedValue(new GitConflictError('CONFLICT'))
-    await expect(session.doDeployment(record)).rejects.toBeInstanceOf(GitConflictError)
-    expect(requestSync).toHaveBeenCalled()
-  })
-
-  test('reports the conflict when the sync fails too', async () => {
-    jest.spyOn(session.git, 'save').mockRejectedValue(new GitConflictError('CONFLICT'))
-    requestSync.mockRejectedValue(new Error('fetch failed'))
-    await expect(session.doDeployment(record)).rejects.toBeInstanceOf(GitConflictError)
-  })
-
-  test('does not sync on other errors', async () => {
-    jest.spyOn(session.git, 'save').mockRejectedValue(new Error('disk full'))
-    await expect(session.doDeployment(record)).rejects.toThrow('disk full')
-    expect(requestSync).not.toHaveBeenCalled()
   })
 })

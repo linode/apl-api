@@ -51,7 +51,6 @@ describe('JWT claims mapping', () => {
   beforeEach(async () => {
     otomiStack = new OtomiStack()
     otomiStack.git = mockDeep<Git>()
-    otomiStack.doDeployment = jest.fn().mockImplementation(() => Promise.resolve())
     await otomiStack.init()
     await otomiStack.loadValues()
   })
