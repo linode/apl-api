@@ -30,17 +30,12 @@ import { FileStore } from 'src/fileStore/file-store'
 import getRepo, { getWorktreeRepo, Git } from 'src/git'
 import { cleanAllSessions, cleanSession, getSessionStack, lockApi } from 'src/middleware'
 import {
-  AplAgentRequest,
-  AplAgentResponse,
-  AplAIModelResponse,
   AplBuildResponse,
   AplCatalogChartResponse,
   AplCatalogRequest,
   AplCatalogResponse,
   AplCodeRepoResponse,
   AplKind,
-  AplKnowledgeBaseRequest,
-  AplKnowledgeBaseResponse,
   AplNetpolResponse,
   AplObject,
   AplPlatformObject,
@@ -100,7 +95,6 @@ import {
   GIT_USER,
   HELM_CHART_CATALOG,
   HIDDEN_APPS,
-  KNOWLEDGE_BASE_KIND,
   KUBECONFIG_ALLOW_INSECURE,
   KUBECONFIG_EXPIRATION_SECONDS,
   KUBECONFIG_SERVICEACCOUNT,
@@ -112,8 +106,6 @@ import {
   VERSIONS,
 } from 'src/validators'
 import { parse as parseYaml } from 'yaml'
-import { getAIModels } from './ai/aiModelHandler'
-import { DatabaseCR } from './ai/DatabaseCR'
 import { getResourceFilePath } from './fileStore/file-map'
 import getLatestRemoteCommitSha, { getAuthenticatedUrl } from './git/connect'
 import {
@@ -181,7 +173,6 @@ const env = cleanEnv({
   PREINSTALLED_EXCLUDED_APPS,
   HIDDEN_APPS,
   OBJ_STORAGE_APPS,
-  KNOWLEDGE_BASE_KIND,
   OBJECT_STORAGE_UI_EXCLUSIONS,
   TTY_IMAGE_REPOSITORY,
   TTY_IMAGE_TAG,
@@ -191,14 +182,6 @@ const env = cleanEnv({
 })
 
 const clusterSettingsFilePath = 'env/settings/cluster.yaml'
-
-function getTeamKnowledgeBaseValuesFilePath(teamId: string, knowledgeBaseName: string): string {
-  return `env/teams/${teamId}/knowledgebases/${knowledgeBaseName}`
-}
-
-function getTeamDatabaseValuesFilePath(teamId: string, databaseName: string): string {
-  return `env/teams/${teamId}/databases/${databaseName}`
-}
 
 export default class OtomiStack {
   private coreValues: Core
@@ -1640,10 +1623,6 @@ export default class OtomiStack {
     return names
   }
 
-  async getAllAIModels(): Promise<AplAIModelResponse[]> {
-    return getAIModels()
-  }
-
   async getK8sServices(teamId: string): Promise<Array<K8sService>> {
     if (env.isDev && !(await isK8sReachable())) return []
 
@@ -1714,138 +1693,6 @@ export default class OtomiStack {
   async getSecretsFromK8s(teamId: string): Promise<Array<string>> {
     if (env.isDev && !(await isK8sReachable())) return []
     return await getTeamSecretsFromK8s(`team-${teamId}`)
-  }
-
-  async createAplKnowledgeBase(teamId: string, data: AplKnowledgeBaseRequest): Promise<AplKnowledgeBaseResponse> {
-    if (data.metadata.name.length < 2)
-      throw new ValidationError('Knowledge base name must be at least 2 characters long')
-    if (this.fileStore.getTeamResource('AkamaiKnowledgeBase', teamId, data.metadata.name)) {
-      throw new AlreadyExists('Knowledge base name already exists')
-    }
-
-    const teamObject = toTeamObject(teamId, data)
-    const aplRecord = await this.saveTeamKnowledgeBase(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplKnowledgeBaseResponse
-  }
-
-  async editAplKnowledgeBase(
-    teamId: string,
-    name: string,
-    data: DeepPartial<AplKnowledgeBaseRequest>,
-    patch = false,
-  ): Promise<AplKnowledgeBaseResponse> {
-    const existing = await this.getAplKnowledgeBase(teamId, name)
-
-    const updatedSpec = patch
-      ? merge(cloneDeep(existing.spec), data.spec)
-      : {
-          modelName: data.spec?.modelName ?? existing.spec.modelName,
-          sourceUrl: data.spec?.sourceUrl ?? existing.spec.sourceUrl,
-        }
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamKnowledgeBase(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplKnowledgeBaseResponse
-  }
-
-  async deleteAplKnowledgeBase(teamId: string, name: string): Promise<void> {
-    const filePath = this.fileStore.deleteTeamResource('AkamaiKnowledgeBase', teamId, name)
-    const relativePath = getTeamKnowledgeBaseValuesFilePath(teamId, `${name}.yaml`)
-    const databasePath = getTeamDatabaseValuesFilePath(teamId, `${name}.yaml`)
-    await this.git.removeFile(relativePath)
-    await this.git.removeFile(databasePath)
-    await this.doDeleteDeployment([filePath])
-  }
-
-  async getAplKnowledgeBase(teamId: string, name: string): Promise<AplKnowledgeBaseResponse> {
-    const knowledgeBase = this.fileStore.getTeamResource('AkamaiKnowledgeBase', teamId, name)
-    if (!knowledgeBase) {
-      throw new NotExistError(`Knowledge base ${name} not found in team ${teamId}`)
-    }
-    return knowledgeBase as AplKnowledgeBaseResponse
-  }
-
-  getAplKnowledgeBases(teamId: string): AplKnowledgeBaseResponse[] {
-    const files = this.fileStore.getTeamResourcesByKindAndTeamId('AkamaiKnowledgeBase', teamId)
-    return Array.from(files.values()) as AplKnowledgeBaseResponse[]
-  }
-
-  private async saveTeamKnowledgeBase(aplTeamObject: AplTeamObject): Promise<AplRecord> {
-    const { metadata } = aplTeamObject
-    const teamId = metadata.labels['apl.io/teamId']
-    const databaseCR = await DatabaseCR.create(teamId, metadata.name)
-
-    const filePath = this.fileStore.setTeamResource(aplTeamObject)
-    await this.git.writeFile(filePath, aplTeamObject)
-    await this.saveDatabaseCR(teamId, databaseCR)
-
-    return { filePath, content: aplTeamObject }
-  }
-
-  async createAplAgent(teamId: string, data: AplAgentRequest): Promise<AplAgentResponse> {
-    if (data.metadata.name.length < 2) throw new ValidationError('Agent name must be at least 2 characters long')
-    if (this.fileStore.getTeamResource('AkamaiAgent', teamId, data.metadata.name)) {
-      throw new AlreadyExists('Agent name already exists')
-    }
-    const teamObject = toTeamObject(teamId, data)
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplAgentResponse
-  }
-
-  async editAplAgent(
-    teamId: string,
-    name: string,
-    data: DeepPartial<AplAgentRequest>,
-    patch = false,
-  ): Promise<AplAgentResponse> {
-    const existing = this.getAplAgent(teamId, name)
-    const updatedSpec = patch
-      ? merge(cloneDeep(existing.spec), data.spec)
-      : {
-          foundationModel: data.spec?.foundationModel ?? existing.spec.foundationModel,
-          agentInstructions: data.spec?.agentInstructions ?? existing.spec.agentInstructions,
-          tools: (data.spec?.tools ?? existing.spec.tools) as typeof existing.spec.tools,
-        }
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplAgentResponse
-  }
-
-  async deleteAplAgent(teamId: string, name: string): Promise<void> {
-    const filePath = this.fileStore.deleteTeamResource('AkamaiAgent', teamId, name)
-
-    await this.git.removeFile(filePath)
-    await this.doDeleteDeployment([filePath])
-  }
-
-  getAplAgent(teamId: string, name: string): AplAgentResponse {
-    const agent = this.fileStore.getTeamResource('AkamaiAgent', teamId, name)
-    if (!agent) {
-      throw new NotExistError(`Agent ${name} not found in team ${teamId}`)
-    }
-    return agent as AplAgentResponse
-  }
-
-  getAplAgents(teamId: string): AplAgentResponse[] {
-    const files = this.fileStore.getTeamResourcesByKindAndTeamId('AkamaiAgent', teamId)
-    return Array.from(files.values()) as AplAgentResponse[]
-  }
-
-  getAllAplAgents(): AplAgentResponse[] {
-    const files = this.fileStore.getAllTeamResourcesByKind('AkamaiAgent')
-    return Array.from(files.values()) as AplAgentResponse[]
-  }
-
-  private async saveDatabaseCR(teamId: string, databaseCR: DatabaseCR) {
-    const dbPath = getTeamDatabaseValuesFilePath(teamId, `${databaseCR.metadata.name}.yaml`)
-    await this.git.writeFile(dbPath, databaseCR.toRecord())
   }
 
   async loadValues(): Promise<void> {
