@@ -1,6 +1,6 @@
 import { omit } from 'lodash'
 import { getTeamWorkloadValuesFilePath, getTeamWorkloadValuesManagedFilePath } from 'src/fileStore/file-map'
-import { AplTeamObject, AplWorkloadRequest, AplWorkloadResponse, DeepPartial } from 'src/otomi-models'
+import { AplTeamObject, AplWorkloadRequest, AplWorkloadResponse, DeepPartial, WorkloadName } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
 import { WorktreeWriter } from 'src/values/worktree'
 import { TeamResources } from './team-resources'
@@ -13,6 +13,14 @@ function withoutValues(workload: AplTeamObject): AplTeamObject {
 export class Workloads extends TeamResources<AplWorkloadRequest, AplWorkloadResponse> {
   constructor(values: ValuesRepository) {
     super(values, 'AplTeamWorkload', 'Workload')
+  }
+
+  /** Every workload's name and namespace, for the console's pickers. */
+  names(): WorkloadName[] {
+    return this.listAll().map(({ metadata }) => {
+      const teamId = metadata.labels['apl.io/teamId']
+      return { metadata: { name: metadata.name, namespace: teamId ? `team-${teamId}` : undefined } }
+    })
   }
 
   get(teamId: string, name: string): AplWorkloadResponse {

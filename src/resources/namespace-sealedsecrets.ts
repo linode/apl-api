@@ -16,6 +16,11 @@ const kind = 'AplNamespaceSealedSecret'
 export class NamespaceSealedSecrets {
   constructor(private values: ValuesRepository) {}
 
+  /** The namespaces outside teams that hold sealed secrets. */
+  namespaces(): string[] {
+    return this.values.getNamespacesWithSealedSecrets()
+  }
+
   list(namespace: string): Response[] {
     return this.values
       .getNamespaceResources(kind, namespace)

@@ -8,7 +8,7 @@ import { resources } from 'src/resources'
  */
 export const getTeamApp = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, appId } = req.params
-  res.json(await req.otomi.getTeamApp(teamId, appId))
+  res.json(await resources(req).apps.get(teamId, appId))
 }
 
 /**

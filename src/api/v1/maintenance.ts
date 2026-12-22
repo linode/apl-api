@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v1:maintenance')
 
@@ -11,7 +12,7 @@ const debug = Debug('otomi:api:v1:maintenance')
 export const deleteGiteaUsers = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const dryRun = String(req.query.dryRun) === 'true'
   debug('deleteGiteaUsers', { dryRun })
-  res.json(await req.otomi.deleteGiteaUsers(dryRun))
+  res.json(await resources(req).maintenance.deleteGiteaUsers(dryRun))
 }
 
 /**
@@ -21,5 +22,5 @@ export const deleteGiteaUsers = async (req: OpenApiRequestExt, res: Response): P
 export const deleteHarborUsers = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const dryRun = String(req.query.dryRun) === 'true'
   debug('deleteHarborUsers', { dryRun })
-  res.json(await req.otomi.deleteHarborUsers(dryRun))
+  res.json(await resources(req).maintenance.deleteHarborUsers(dryRun))
 }

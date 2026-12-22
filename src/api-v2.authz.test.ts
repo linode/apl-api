@@ -262,9 +262,6 @@ describe('API V2 authz tests', () => {
     const v2Methods = [
       // Teams
       'getAplTeam',
-      // CloudTTY
-      'connectCloudtty',
-      'deleteCloudtty',
       // API status
       'getApiStatus',
     ]
@@ -340,7 +337,8 @@ describe('API V2 authz tests', () => {
       email: 'admin@example.com',
       branch: 'main',
     })
-    jest.spyOn(otomiStack, 'getDashboard').mockResolvedValue([])
+    jest.spyOn((app.locals.resources as Resources).cloudShells, 'connect').mockResolvedValue({} as never)
+    jest.spyOn((app.locals.resources as Resources).cloudShells, 'delete').mockResolvedValue(undefined)
 
     const team1 = mockTeam1Resource
 
@@ -1094,7 +1092,9 @@ describe('API V2 authz tests', () => {
       }
 
       test('team member can test own code repository url', async () => {
-        jest.spyOn(otomiStack, 'getTestRepoConnect').mockResolvedValue({ status: 'success' })
+        jest
+          .spyOn((app.locals.resources as Resources).codeRepos, 'testConnection')
+          .mockResolvedValue({ status: 'success' })
 
         await agent
           .get('/v2/teams/team1/coderepos/testRepoConnect')
@@ -1106,7 +1106,9 @@ describe('API V2 authz tests', () => {
       })
 
       test('team member cannot test other team code repository url', async () => {
-        jest.spyOn(otomiStack, 'getTestRepoConnect').mockResolvedValue({ status: 'success' })
+        jest
+          .spyOn((app.locals.resources as Resources).codeRepos, 'testConnection')
+          .mockResolvedValue({ status: 'success' })
 
         await agent
           .get('/v2/teams/team2/coderepos/testRepoConnect')
@@ -1118,7 +1120,7 @@ describe('API V2 authz tests', () => {
       })
 
       test('team member can get own internal repository urls', async () => {
-        jest.spyOn(otomiStack, 'getInternalRepoUrls').mockResolvedValue([])
+        jest.spyOn((app.locals.resources as Resources).codeRepos, 'internalUrls').mockResolvedValue([])
 
         await agent
           .get('/v2/teams/team1/internalRepoUrls')
@@ -1127,7 +1129,7 @@ describe('API V2 authz tests', () => {
       })
 
       test('team member cannot get other internal repository urls', async () => {
-        jest.spyOn(otomiStack, 'getInternalRepoUrls').mockResolvedValue([])
+        jest.spyOn((app.locals.resources as Resources).codeRepos, 'internalUrls').mockResolvedValue([])
 
         await agent
           .get('/v2/teams/team2/internalRepoUrls')
