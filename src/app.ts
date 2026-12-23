@@ -22,6 +22,7 @@ import { apiRateLimiter, authRateLimiter } from 'src/middleware/rate-limit'
 import { setMockIdx } from 'src/mocks'
 import { AplResponseObject, OpenAPIDoc, Schema, SealedSecretManifestResponse } from 'src/otomi-models'
 import { default as OtomiStack } from 'src/otomi-stack'
+import { createResources } from 'src/resources'
 import { getSanitizedErrorMessage, getValuesSchema } from 'src/utils'
 import {
   API_VALIDATE_RESPONSE,
@@ -31,6 +32,7 @@ import {
   EXPRESS_PAYLOAD_LIMIT,
   TRUST_PROXY,
 } from 'src/validators'
+import { ValuesRepository } from 'src/values/values-repository'
 import swaggerUi from 'swagger-ui-express'
 import { getBuildStatus, getSealedSecretStatus, getServiceStatus, getWorkloadStatus } from './k8s-operations'
 
@@ -199,6 +201,9 @@ export async function initApp(inOtomiStack?: OtomiStack) {
       await checkAgainstGit()
     }, gitCheckVersionInterval)
   }
+  // Store authz in app.locals so handlers can access it
+  app.locals.authz = authz
+  app.locals.resources = createResources(new ValuesRepository(inOtomiStack ?? (await getSessionStack())))
   let server: Server | undefined
   if (!inOtomiStack && !env.isTest) {
     // This prevents JWT verification failures during startup
@@ -259,9 +264,6 @@ export async function initApp(inOtomiStack?: OtomiStack) {
     }, emitResourceStatusInterval)
   }
   app.use(sessionMiddleware(server as Server))
-
-  // Store authz in app.locals so handlers can access it
-  app.locals.authz = authz
 
   // Install OpenApiValidator middleware
   app.use(
