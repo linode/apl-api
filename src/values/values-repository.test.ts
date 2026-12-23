@@ -43,6 +43,7 @@ describe('ValuesRepository.commitAndPush', () => {
       reloadAfterPublish: jest.fn(),
       gitConfig: {} as GitConfig,
       refreshGitClient: jest.fn(),
+      getCore: jest.fn(),
     }
     jest.spyOn(Worktree, 'create').mockResolvedValue(fakeWorktree(save) as unknown as Worktree)
     values = new ValuesRepository(root)

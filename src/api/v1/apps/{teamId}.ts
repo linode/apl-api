@@ -13,7 +13,7 @@ const debug = Debug('otomi:api:v1:apps')
 export const getTeamApps = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug('getTeamApps', teamId)
-  res.json(await req.otomi.getTeamApps(teamId))
+  res.json(await resources(req).apps.listForTeam(teamId))
 }
 
 /**

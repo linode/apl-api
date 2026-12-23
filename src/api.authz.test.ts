@@ -71,6 +71,7 @@ beforeAll(async () => {
 describe('API authz tests', () => {
   let app: Express
   const usersResource = () => (app.locals.resources as Resources).users
+  const resourcesOf = () => app.locals.resources as Resources
   const policiesResource = () => (app.locals.resources as Resources).policies
   let otomiStack: OtomiStack
   let agent: TestAgent
@@ -137,7 +138,7 @@ describe('API authz tests', () => {
 
   describe('Platform Admin /settings endpoint tests', () => {
     test('platform admin can get /settings/alerts', async () => {
-      jest.spyOn(otomiStack, 'getSettings').mockResolvedValue({ otomi: { version: 'latest' } } as any)
+      jest.spyOn(resourcesOf().settings, 'get').mockResolvedValue({ otomi: { version: 'latest' } } as any)
 
       await agent
         .get('/v1/settings')
@@ -165,7 +166,7 @@ describe('API authz tests', () => {
 
   test('platform admin can see values from an app', async () => {
     const values = { shown: true } as App['values']
-    jest.spyOn(otomiStack, 'getApp').mockImplementation(() => ({ id: 'adminapp', values }))
+    jest.spyOn(resourcesOf().apps, 'get').mockResolvedValue({ id: 'adminapp', values })
     const response = await agent
       .get('/v1/apps/admin/loki')
       .set('Authorization', `Bearer ${platformAdminToken}`)
@@ -186,7 +187,7 @@ describe('API authz tests', () => {
   })
 
   test('authenticated user can get session', async () => {
-    jest.spyOn(otomiStack, 'getSession').mockResolvedValue({} as any)
+    jest.spyOn(resourcesOf().session, 'get').mockResolvedValue({} as any)
 
     await agent
       .get('/v1/session')
@@ -356,25 +357,29 @@ describe('API authz tests', () => {
     const url = '/v1/maintenance/delete-gitea-users'
 
     test('platform admin can delete gitea users', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteGiteaUsers').mockResolvedValue({ dryRun: false, results: [] })
+      const spy = jest
+        .spyOn(resourcesOf().maintenance, 'deleteGiteaUsers')
+        .mockResolvedValue({ dryRun: false, results: [] })
       await agent.post(url).set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
       expect(spy).toHaveBeenCalledWith(false)
     })
 
     test('platform admin can do a dry run', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteGiteaUsers').mockResolvedValue({ dryRun: true, results: [] })
+      const spy = jest
+        .spyOn(resourcesOf().maintenance, 'deleteGiteaUsers')
+        .mockResolvedValue({ dryRun: true, results: [] })
       await agent.post(`${url}?dryRun=true`).set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
       expect(spy).toHaveBeenCalledWith(true)
     })
 
     test('team admin cannot delete gitea users', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteGiteaUsers')
+      const spy = jest.spyOn(resourcesOf().maintenance, 'deleteGiteaUsers')
       await agent.post(url).set('Authorization', `Bearer ${teamAdminToken}`).expect(403)
       expect(spy).not.toHaveBeenCalled()
     })
 
     test('team member cannot delete gitea users', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteGiteaUsers')
+      const spy = jest.spyOn(resourcesOf().maintenance, 'deleteGiteaUsers')
       await agent.post(url).set('Authorization', `Bearer ${teamMemberToken}`).expect(403)
       expect(spy).not.toHaveBeenCalled()
     })
@@ -384,25 +389,29 @@ describe('API authz tests', () => {
     const url = '/v1/maintenance/delete-harbor-users'
 
     test('platform admin can delete harbor users', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteHarborUsers').mockResolvedValue({ dryRun: false, results: [] })
+      const spy = jest
+        .spyOn(resourcesOf().maintenance, 'deleteHarborUsers')
+        .mockResolvedValue({ dryRun: false, results: [] })
       await agent.post(url).set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
       expect(spy).toHaveBeenCalledWith(false)
     })
 
     test('platform admin can do a dry run', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteHarborUsers').mockResolvedValue({ dryRun: true, results: [] })
+      const spy = jest
+        .spyOn(resourcesOf().maintenance, 'deleteHarborUsers')
+        .mockResolvedValue({ dryRun: true, results: [] })
       await agent.post(`${url}?dryRun=true`).set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
       expect(spy).toHaveBeenCalledWith(true)
     })
 
     test('team admin cannot delete harbor users', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteHarborUsers')
+      const spy = jest.spyOn(resourcesOf().maintenance, 'deleteHarborUsers')
       await agent.post(url).set('Authorization', `Bearer ${teamAdminToken}`).expect(403)
       expect(spy).not.toHaveBeenCalled()
     })
 
     test('team member cannot delete harbor users', async () => {
-      const spy = jest.spyOn(otomiStack, 'deleteHarborUsers')
+      const spy = jest.spyOn(resourcesOf().maintenance, 'deleteHarborUsers')
       await agent.post(url).set('Authorization', `Bearer ${teamMemberToken}`).expect(403)
       expect(spy).not.toHaveBeenCalled()
     })
@@ -410,8 +419,10 @@ describe('API authz tests', () => {
 
   describe('Cloud TTY endpoint tests', () => {
     beforeEach(() => {
-      jest.spyOn(otomiStack, 'connectCloudtty').mockResolvedValue({ iFrameUrl: 'https://tty.example.com' } as any)
-      jest.spyOn(otomiStack, 'deleteCloudtty').mockResolvedValue(undefined)
+      jest
+        .spyOn(resourcesOf().cloudShells, 'connect')
+        .mockResolvedValue({ iFrameUrl: 'https://tty.example.com' } as any)
+      jest.spyOn(resourcesOf().cloudShells, 'delete').mockResolvedValue(undefined)
     })
 
     test('platform admin can connect cloudtty', async () => {
@@ -518,7 +529,7 @@ describe('API authz tests', () => {
 
   describe('Kubecfg endpoint tests', () => {
     test('team member can get its own kubecfg', async () => {
-      jest.spyOn(otomiStack, 'getKubecfg').mockResolvedValue(mockKubecfg as never)
+      jest.spyOn(resourcesOf().kubernetes, 'kubecfg').mockResolvedValue(mockKubecfg as never)
       await agent.get(`/v1/kubecfg/${teamId}`).set('Authorization', `Bearer ${teamMemberToken}`).expect(200)
     })
 
@@ -527,7 +538,7 @@ describe('API authz tests', () => {
     })
 
     test('team admin can get its own kubecfg', async () => {
-      jest.spyOn(otomiStack, 'getKubecfg').mockResolvedValue(mockKubecfg as never)
+      jest.spyOn(resourcesOf().kubernetes, 'kubecfg').mockResolvedValue(mockKubecfg as never)
       await agent.get(`/v1/kubecfg/${teamId}`).set('Authorization', `Bearer ${teamAdminToken}`).expect(200)
     })
 
@@ -536,7 +547,7 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can get any kubecfg', async () => {
-      jest.spyOn(otomiStack, 'getKubecfg').mockResolvedValue(mockKubecfg as never)
+      jest.spyOn(resourcesOf().kubernetes, 'kubecfg').mockResolvedValue(mockKubecfg as never)
       await agent.get(`/v1/kubecfg/${otherTeamId}`).set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
     })
 
@@ -547,7 +558,7 @@ describe('API authz tests', () => {
 
   describe('DockerConfig endpoint tests', () => {
     test('team member can get its own dockerconfig', async () => {
-      jest.spyOn(otomiStack, 'getDockerConfig').mockResolvedValue('{}')
+      jest.spyOn(resourcesOf().kubernetes, 'dockerConfig').mockResolvedValue('{}')
       await agent.get(`/v1/dockerconfig/${teamId}`).set('Authorization', `Bearer ${teamMemberToken}`).expect(200)
     })
 
@@ -556,7 +567,7 @@ describe('API authz tests', () => {
     })
 
     test('team admin can get its own dockerconfig', async () => {
-      jest.spyOn(otomiStack, 'getDockerConfig').mockResolvedValue('{}')
+      jest.spyOn(resourcesOf().kubernetes, 'dockerConfig').mockResolvedValue('{}')
       await agent.get(`/v1/dockerconfig/${teamId}`).set('Authorization', `Bearer ${teamAdminToken}`).expect(200)
     })
 
@@ -565,7 +576,7 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can get any dockerconfig', async () => {
-      jest.spyOn(otomiStack, 'getDockerConfig').mockResolvedValue('{}')
+      jest.spyOn(resourcesOf().kubernetes, 'dockerConfig').mockResolvedValue('{}')
       await agent
         .get(`/v1/dockerconfig/${otherTeamId}`)
         .set('Authorization', `Bearer ${platformAdminToken}`)

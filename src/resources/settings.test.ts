@@ -1,6 +1,6 @@
 import { BadRequestError, NotExistError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
-import { AplObject, buildPlatformObject, GitConfig, Settings as SettingsData } from 'src/otomi-models'
+import { buildPlatformObject, GitConfig, ObjWizard, Settings as SettingsData } from 'src/otomi-models'
 import { encryptAndMergeSecrets, sealedSecretManifest } from 'src/utils/sealedSecretUtils'
 import { fakeValues } from './fake-values'
 import { Settings } from './settings'
@@ -89,6 +89,33 @@ describe('Settings', () => {
     expect(commits[0].written[0].spec).toEqual({ nodeSelector: { pool: 'apl' } })
   })
 
+  it('fails the object storage wizard without committing when the cluster has no name', async () => {
+    const result = await settings.createObjWizard(user, { apiToken: 'token', regionId: 'us-east' } as ObjWizard)
+
+    expect(result).toEqual({ status: 'error', errorMessage: 'Cluster name is not found.' })
+    expect(commits).toHaveLength(0)
+  })
+
+  it('returns the stored settings with their sealed secrets', async () => {
+    fileStore.setPlatformResource(buildPlatformObject('AplObjectStorage', 'obj', { provider: { type: 'linode' } }))
+    fileStore.set(
+      secretsPath,
+      sealedSecretManifest(
+        undefined,
+        {
+          kind: 'SealedSecret',
+          metadata: { name: 'obj-secrets' },
+          spec: { encryptedData: { provider_secretAccessKey: 'Ag-key' } },
+        },
+        'apl-secrets',
+      ),
+    )
+
+    expect(await settings.get(['obj'])).toEqual({
+      obj: { provider: { type: 'linode', secretAccessKey: 'Ag-key' } },
+    })
+  })
+
   it('rejects an unknown setting without committing', async () => {
     await expect(settings.edit(user, 'nope', {} as SettingsData)).rejects.toThrow(NotExistError)
     expect(commits).toHaveLength(0)
@@ -103,21 +130,14 @@ describe('Settings.migrateGit', () => {
     password: 'pass',
     email: 'old@example.com',
   }
-  let written: AplObject[]
-  let commitToNewRemote: jest.Mock
-  let useGitConfig: jest.Mock
+  let fake: ReturnType<typeof fakeValues>
   let settings: Settings
 
   beforeEach(() => {
     const fileStore = new FileStore()
     fileStore.setPlatformResource(buildPlatformObject('AplApp', 'git-server', { enabled: true }))
-    written = []
-    commitToNewRemote = jest.fn(async (editor, gitConfig, write) =>
-      write({ write: async (resource: AplObject) => void written.push(resource) }),
-    )
-    useGitConfig = jest.fn()
-    const { values } = fakeValues(fileStore)
-    settings = new Settings({ ...values, gitConfig: current, commitToNewRemote, useGitConfig } as never)
+    fake = fakeValues(fileStore, { gitConfig: current })
+    settings = new Settings(fake.values)
   })
 
   it.each([
@@ -128,9 +148,14 @@ describe('Settings.migrateGit', () => {
 
     await settings.migrateGit(user, target, false)
 
-    expect(commitToNewRemote).toHaveBeenCalledWith(user, target, expect.any(Function))
-    expect(written).toEqual([buildPlatformObject('AplApp', 'git-server', { enabled: false })])
-    expect(useGitConfig).toHaveBeenCalledWith(target)
+    expect(fake.commits).toEqual([
+      expect.objectContaining({
+        editor: user,
+        pushedTo: target,
+        written: [buildPlatformObject('AplApp', 'git-server', { enabled: false })],
+      }),
+    ])
+    expect(fake.usedGitConfigs).toEqual([target])
   })
 
   it('keeps the git-server app when moving to the internal git-server', async () => {
@@ -140,7 +165,7 @@ describe('Settings.migrateGit', () => {
       false,
     )
 
-    expect(written).toEqual([])
+    expect(fake.commits[0].written).toEqual([])
   })
 
   it('rejects a new repository that already has the branch', async () => {
@@ -148,8 +173,8 @@ describe('Settings.migrateGit', () => {
       settings.migrateGit(user, { ...current, repoUrl: 'https://new.example/repo.git' }, true),
     ).rejects.toThrow(new BadRequestError('Branch main in repository is not empty'))
 
-    expect(commitToNewRemote).not.toHaveBeenCalled()
-    expect(useGitConfig).not.toHaveBeenCalled()
+    expect(fake.commits).toEqual([])
+    expect(fake.usedGitConfigs).toEqual([])
   })
 
   it('only stores the config when just the credentials change', async () => {
@@ -157,7 +182,7 @@ describe('Settings.migrateGit', () => {
 
     await settings.migrateGit(user, target, false)
 
-    expect(commitToNewRemote).not.toHaveBeenCalled()
-    expect(useGitConfig).toHaveBeenCalledWith(target)
+    expect(fake.commits).toEqual([])
+    expect(fake.usedGitConfigs).toEqual([target])
   })
 })

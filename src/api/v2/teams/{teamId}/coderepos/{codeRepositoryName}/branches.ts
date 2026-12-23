@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:repoBranches')
 
@@ -16,7 +17,7 @@ export const getRepoBranches = async (req: OpenApiRequestExt, res: Response): Pr
     codeRepositoryName: string
   }
 
-  const branches = await req.otomi.getRepoBranches(codeRepositoryName, teamId)
+  const branches = await resources(req).codeRepos.branches(teamId, codeRepositoryName)
 
   res.json(branches)
 }

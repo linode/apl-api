@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:workloadNames')
 
@@ -10,6 +11,6 @@ const debug = Debug('otomi:api:v2:workloadNames')
  */
 export const getAllWorkloadNames = (req: OpenApiRequestExt, res: Response): void => {
   debug('getAllWorkloadNames')
-  const v = req.otomi.getAllAplWorkloadNames()
+  const v = resources(req).workloads.names()
   res.json(v)
 }
