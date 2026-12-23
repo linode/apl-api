@@ -1,61 +1,35 @@
-import OtomiStack from 'src/otomi-stack'
-import { loadSpec } from './app'
-import { Git } from './git'
+import { Git } from 'src/git'
+import { Root } from './root'
 
-beforeAll(async () => {
+beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {})
   jest.spyOn(console, 'debug').mockImplementation(() => {})
-
-  await loadSpec()
 })
 
 describe('Work with values', () => {
-  let otomiStack: OtomiStack
+  let root: Root
   beforeEach(async () => {
-    otomiStack = new OtomiStack()
+    root = new Root()
 
-    await otomiStack.init()
-    otomiStack.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
+    await root.init()
+    root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
   })
 
   test('can load from configuration to database and back', async () => {
-    await expect(otomiStack.loadValues()).resolves.not.toThrow()
+    await expect(root.loadValues()).resolves.not.toThrow()
   })
 })
 
-describe('OtomiStack locked state', () => {
-  let stack: OtomiStack
-
-  beforeEach(() => {
-    stack = new OtomiStack()
-  })
-
-  it('starts with locked = false', () => {
-    expect(stack.locked).toBe(false)
-  })
-
-  it('getApiStatus returns { locked: false } initially', () => {
-    expect(stack.getApiStatus()).toEqual({ locked: false })
-  })
-
-  it('setLocked(true) makes getApiStatus return { locked: true }', () => {
-    stack.setLocked(true)
-    expect(stack.getApiStatus()).toEqual({ locked: true })
-  })
-
-  it('setLocked(false) resets locked', () => {
-    stack.setLocked(true)
-    stack.setLocked(false)
-    expect(stack.getApiStatus()).toEqual({ locked: false })
+describe('Root locked state', () => {
+  it('starts unlocked', () => {
+    expect(new Root().locked).toBe(false)
   })
 })
 
 describe('reloadAfterPublish', () => {
-  let root: OtomiStack
+  let root: Root
   beforeEach(() => {
-    root = new OtomiStack()
-    const { FileStore } = require('./fileStore/file-store')
-    root.fileStore = new FileStore()
+    root = new Root()
     root.fileStore.commitSha = 'loaded'
   })
 
@@ -74,12 +48,10 @@ describe('reloadAfterPublish', () => {
 
 describe('requestSync', () => {
   test('reloads the FileStore when an earlier load failed after the checkout was already updated', async () => {
-    const root = new OtomiStack()
+    const root = new Root()
     root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
     root.git.commitSha = 'remote'
     jest.spyOn(root.git, 'isRootClone').mockReturnValue(true)
-    const { FileStore } = require('./fileStore/file-store')
-    root.fileStore = new FileStore()
     root.fileStore.commitSha = 'old'
     jest.spyOn(require('src/git/connect'), 'default').mockResolvedValue('remote')
     const pull = jest.spyOn(root.git, 'pull')
@@ -92,10 +64,10 @@ describe('requestSync', () => {
   })
 
   describe('one sync at a time', () => {
-    let root: OtomiStack
+    let root: Root
     let syncWithGit: jest.SpyInstance
     beforeEach(() => {
-      root = new OtomiStack()
+      root = new Root()
       root.git = new Git('./test', undefined, 'someuser', 'some@ema.il', '', 'main')
       jest.spyOn(root.git, 'isRootClone').mockReturnValue(true)
       syncWithGit = jest.spyOn(root as any, 'syncWithGit')

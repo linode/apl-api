@@ -3,12 +3,11 @@ import { mockDeep } from 'jest-mock-extended'
 import * as appModule from 'src/app'
 import { initApp, loadSpec } from 'src/app'
 import getToken from 'src/fixtures/jwt'
-import OtomiStack from 'src/otomi-stack'
+import { Root } from 'src/values/root'
 import request from 'supertest'
 import TestAgent from 'supertest/lib/agent'
 import { FileStore } from './fileStore/file-store'
 import { Git } from './git'
-import { getSessionStack } from './middleware'
 import { App } from './otomi-models'
 import { Resources } from './resources'
 import * as getValuesSchemaModule from './utils'
@@ -73,14 +72,14 @@ describe('API authz tests', () => {
   const usersResource = () => (app.locals.resources as Resources).users
   const resourcesOf = () => app.locals.resources as Resources
   const policiesResource = () => (app.locals.resources as Resources).policies
-  let otomiStack: OtomiStack
+  let otomiStack: Root
   let agent: TestAgent
 
   beforeAll(async () => {
-    const _otomiStack = await getSessionStack()
+    const _otomiStack = new Root()
     _otomiStack.git = mockDeep<Git>()
     _otomiStack.fileStore = new FileStore()
-    otomiStack = _otomiStack as jest.Mocked<OtomiStack>
+    otomiStack = _otomiStack as jest.Mocked<Root>
 
     otomiStack.fileStore.set('env/teams/team1/settings.yaml', {
       kind: 'AplTeamSettingSet',

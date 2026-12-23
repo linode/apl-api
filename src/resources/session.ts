@@ -52,6 +52,11 @@ async function objStorageRegions(): Promise<{ id: string; label: string }[]> {
 export class Session {
   constructor(private values: ValuesRepository) {}
 
+  /** Whether the API serves requests: Root has its values, and isn't locked by a git migration. */
+  apiStatus(): { loaded: boolean; locked: boolean } {
+    return this.values.status
+  }
+
   async get(user: SessionUser): Promise<SessionData> {
     const { commitSha, corrupt } = this.values.head
     return {

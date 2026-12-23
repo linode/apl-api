@@ -1,5 +1,5 @@
 /**
- * Many concurrent API writes against a real git remote, using the real Git class and OtomiStack.requestSync.
+ * Many concurrent API writes against a real git remote, using the real Git class and Root.requestSync.
  *
  * Per request it mirrors the publish flow: worktree at the newest local commit, write one file, save (commit + push),
  * remove the worktree. Meanwhile a periodic Root sync (like checkAgainstGit) and an external
@@ -12,7 +12,7 @@ import { countBy } from 'lodash'
 import { join } from 'path'
 import { simpleGit } from 'simple-git'
 import type { Git } from 'src/git'
-import type OtomiStack from 'src/otomi-stack'
+import type { Root } from 'src/values/root'
 
 const base = join(tmpdir(), `apl-git-concurrency-${process.pid}`)
 const remotePath = join(base, 'remote.git')
@@ -44,7 +44,7 @@ const describeStress = process.env.GIT_STRESS ? describe : describe.skip
 describeStress('git under concurrent writes', () => {
   let gitModule: typeof import('src/git')
   let root: Git
-  let rootStack: OtomiStack
+  let rootStack: Root
   let loadFileStore: jest.SpyInstance
 
   beforeAll(async () => {
@@ -68,8 +68,8 @@ describeStress('git under concurrent writes', () => {
       email: 'api@test',
       password: '',
     } as any)
-    const { default: Stack } = await import('src/otomi-stack')
-    rootStack = new Stack()
+    const { Root: RootClass } = await import('src/values/root')
+    rootStack = new RootClass()
     rootStack.git = root
     // FileStore loading is not under test
     const { FileStore } = await import('src/fileStore/file-store')

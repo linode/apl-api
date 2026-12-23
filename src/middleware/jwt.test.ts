@@ -1,20 +1,6 @@
-import { mockDeep } from 'jest-mock-extended'
 import { DEX_NO_GROUPS_SENTINEL } from 'src/clients/dexConstants'
 import { JWT } from 'src/otomi-models'
-import OtomiStack from 'src/otomi-stack'
-import { loadSpec } from '../app'
-import { Git } from '../git'
-import * as getValuesSchemaModule from '../utils'
 import { getUser } from './jwt'
-
-jest.mock('../utils/sealedSecretUtils', () => {
-  const originalModule = jest.requireActual('../utils/sealedSecretUtils')
-  return {
-    __esModule: true,
-    ...originalModule,
-    createPlatformSealedSecretManifest: jest.fn().mockResolvedValue('mock-sealed-secret-yaml'),
-  }
-})
 
 const email = 'test@user.net'
 const platformAdminGroups = ['platform-admin', 'all-teams-admin']
@@ -32,52 +18,30 @@ const teamMemberJWT: JWT = { ...platformAdminJWT, groups: teamMemberGroups }
 const multiTeamJWT: JWT = { ...platformAdminJWT, groups: multiTeamGroups }
 const noGroupsJWT: JWT = { ...platformAdminJWT, groups: [DEX_NO_GROUPS_SENTINEL] }
 
-const createTeam = (otomiStack: OtomiStack, teamId: string) =>
-  otomiStack.fileStore.setTeamResource({
-    kind: 'AplTeamSettingSet',
-    metadata: { name: teamId, labels: { 'apl.io/teamId': teamId } },
-    spec: {},
-  })
-
 describe('JWT claims mapping', () => {
-  let otomiStack: OtomiStack
-
-  beforeAll(async () => {
-    jest.spyOn(getValuesSchemaModule, 'getValuesSchema').mockResolvedValue({})
-
-    await loadSpec()
-  })
-
-  beforeEach(async () => {
-    otomiStack = new OtomiStack()
-    otomiStack.git = mockDeep<Git>()
-    await otomiStack.init()
-    await otomiStack.loadValues()
-  })
-
   test('A user in either platform-admin or all-teams-admin group should get platformAdmin role and have isPlatformAdmin', () => {
-    const user = getUser(platformAdminJWT, otomiStack)
+    const user = getUser(platformAdminJWT, [])
     expect(user.isPlatformAdmin).toBeTruthy()
   })
 
   test('The auth_time of the token is kept on the session user', () => {
-    const user = getUser({ ...platformAdminJWT, authTime: 1764590000 }, otomiStack)
+    const user = getUser({ ...platformAdminJWT, authTime: 1764590000 }, [])
     expect(user.authTime).toBe(1764590000)
   })
 
   test('A user in team-admin group should get teamAdmin role and have isTeamAdmin', () => {
-    const user = getUser(teamAdminJWT, otomiStack)
+    const user = getUser(teamAdminJWT, [])
     expect(user.isTeamAdmin).toBeTruthy()
   })
 
   test('A user in team-member group should get teamMember role and not have either isPlatformAdmin or isTeamAdmin', () => {
-    const user = getUser(teamMemberJWT, otomiStack)
+    const user = getUser(teamMemberJWT, [])
     expect(user.isPlatformAdmin).toBeFalsy()
     expect(user.isTeamAdmin).toBeFalsy()
   })
 
   test('Dex no-groups sentinel grants no role and no team membership', () => {
-    const user = getUser(noGroupsJWT, otomiStack)
+    const user = getUser(noGroupsJWT, [])
     expect(user.roles).toEqual([])
     expect(user.teams).toEqual([])
     expect(user.isPlatformAdmin).toBeFalsy()
@@ -85,16 +49,13 @@ describe('JWT claims mapping', () => {
   })
 
   test('Multiple team groups should result in the same amount of teams existing', async () => {
-    multiTeamUser.forEach((teamId) => createTeam(otomiStack, teamId))
-    const user = getUser(multiTeamJWT, otomiStack)
+    const user = getUser(multiTeamJWT, multiTeamUser)
     expect(user.teams).toEqual(multiTeamUser)
     expect(user.isPlatformAdmin).toBeFalsy()
   })
 
   test("Non existing team groups should not be added to the user's list of teams", async () => {
-    const extraneousTeamsList = [...multiTeamUser, 'nonexist']
-    extraneousTeamsList.forEach((teamId) => createTeam(otomiStack, teamId))
-    const user = getUser(multiTeamJWT, otomiStack)
+    const user = getUser({ ...multiTeamJWT, groups: [...multiTeamGroups, 'team-nonexist'] }, multiTeamUser)
     expect(user.teams).toEqual(multiTeamUser)
     expect(user.isPlatformAdmin).toBeFalsy()
   })

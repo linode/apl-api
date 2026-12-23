@@ -2,7 +2,7 @@ import { ApiLockedError, GitConflictError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
 import { Git } from 'src/git'
 import type { AplTeamObject, GitConfig } from 'src/otomi-models'
-import type { Root } from './root'
+import { Root } from './root'
 import { ValuesRepository } from './values-repository'
 import { Worktree } from './worktree'
 
@@ -35,16 +35,10 @@ describe('ValuesRepository.commitAndPush', () => {
   beforeEach(() => {
     removeWorktree = jest.fn().mockResolvedValue(undefined)
     save = jest.fn().mockResolvedValue(true)
-    root = {
-      git: { removeWorktree, commitSha: 'base' } as unknown as Git,
-      fileStore: new FileStore(),
-      locked: false,
-      requestSync: jest.fn().mockResolvedValue(undefined),
-      reloadAfterPublish: jest.fn(),
-      gitConfig: {} as GitConfig,
-      refreshGitClient: jest.fn(),
-      getCore: jest.fn(),
-    }
+    root = new Root()
+    root.git = { removeWorktree, commitSha: 'base' } as unknown as Git
+    jest.spyOn(root, 'requestSync').mockResolvedValue(undefined)
+    jest.spyOn(root, 'reloadAfterPublish').mockImplementation(() => {})
     jest.spyOn(Worktree, 'create').mockResolvedValue(fakeWorktree(save) as unknown as Worktree)
     values = new ValuesRepository(root)
   })
@@ -127,8 +121,7 @@ describe('ValuesRepository.commitAndPush', () => {
   })
 
   it('rejects without saving when the API is locked', async () => {
-    root = { ...root, locked: true }
-    values = new ValuesRepository(root)
+    root.locked = true
 
     await expect(values.commitAndPush('editor@test', (worktree) => worktree.write(netpol))).rejects.toThrow(
       ApiLockedError,
