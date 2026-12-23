@@ -314,11 +314,13 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'refreshBYOCatalogCache').mockResolvedValue(undefined)
 
     // Namespace-scoped sealed secrets (operator-owned + arbitrary namespace routes)
-    jest.spyOn(otomiStack, 'getAplNamespaceSealedSecrets').mockReturnValue([mockOperatorSealedSecretResource] as any)
-    jest.spyOn(otomiStack, 'getAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
-    jest.spyOn(otomiStack, 'createAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
-    jest.spyOn(otomiStack, 'editAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
-    jest.spyOn(otomiStack, 'deleteAplNamespaceSealedSecret').mockResolvedValue(undefined as any)
+    const { namespaceSealedSecrets } = app.locals.resources as Resources
+    jest.spyOn(namespaceSealedSecrets, 'list').mockReturnValue([mockOperatorSealedSecretResource] as any)
+    jest.spyOn(namespaceSealedSecrets, 'get').mockReturnValue(mockOperatorSealedSecretResource as any)
+    jest.spyOn(namespaceSealedSecrets, 'create').mockResolvedValue(mockOperatorSealedSecretResource as any)
+    jest.spyOn(namespaceSealedSecrets, 'replace').mockResolvedValue(mockOperatorSealedSecretResource as any)
+    jest.spyOn(namespaceSealedSecrets, 'patch').mockResolvedValue(mockOperatorSealedSecretResource as any)
+    jest.spyOn(namespaceSealedSecrets, 'delete').mockResolvedValue(undefined)
 
     const { aplServices, builds, codeRepos, netpols, policies, sealedSecrets, teams, workloads } = app.locals
       .resources as Resources
@@ -913,7 +915,7 @@ describe('API V2 authz tests', () => {
           { ...withoutStatus, metadata: { ...withoutStatus.metadata, name: 'other' }, status: existingStatus },
         ]
         jest.spyOn((app.locals.resources as Resources).sealedSecrets, 'listAll').mockReturnValue(secrets)
-        jest.spyOn(otomiStack, 'getAplNamespaceSealedSecrets').mockReturnValue(secrets)
+        jest.spyOn((app.locals.resources as Resources).namespaceSealedSecrets, 'list').mockReturnValue(secrets)
 
         const all = await agent
           .get('/v2/sealedsecrets')

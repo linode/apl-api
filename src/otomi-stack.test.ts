@@ -794,9 +794,7 @@ describe('OtomiStack.migrateGitSettings', () => {
     jest.spyOn(stack as any, 'getSettings').mockReturnValue({
       otomi: { git: { repoUrl: 'https://old.example.com/repo.git', branch: 'main', email: 'old@example.com' } },
     })
-    jest.spyOn(stack as any, 'extractAndStoreSettingsSecrets').mockResolvedValue(undefined)
     jest.spyOn(require('src/utils'), 'getValuesSchema').mockResolvedValue({ properties: {} })
-    jest.spyOn(stack as any, 'saveSettings').mockResolvedValue(undefined)
     ;(stack as any).fileStore = { set: jest.fn(), get: mockFilestoreGet }
     ;(stack as any).saveAppToggle = mockSaveApp
     ;(stack as any).git = {
