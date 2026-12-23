@@ -43,9 +43,10 @@ export class Teams {
 
   list(): Response[] {
     return this.values
-      .getAllTeamResources(kind)
-      .map((team) => team as Response)
-      .filter((team) => team.metadata.name !== 'admin')
+      .getTeamIds()
+      .filter((name) => name !== 'admin')
+      .map((name) => this.values.getTeamResource(kind, name, settings) as Response | undefined)
+      .filter((team): team is Response => Boolean(team))
       .map(withoutPassword)
   }
 
