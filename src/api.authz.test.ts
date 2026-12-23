@@ -45,7 +45,6 @@ jest.mock('./k8s-operations', () => {
     getCloudttyActiveTime: jest.fn(),
     getKubernetesVersion: jest.fn().mockResolvedValue('x.x.x'),
     getSecretValues: jest.fn().mockResolvedValue({ adminPassword: 'test-admin-password' }),
-    getTeamSecretsFromK8s: jest.fn().mockResolvedValue([]),
     k8sdelete: jest.fn(),
     watchPodUntilRunning: jest.fn(),
     getSealedSecretsCertificate: jest.fn().mockResolvedValue(''),
@@ -82,8 +81,6 @@ describe('API authz tests', () => {
     _otomiStack.fileStore = new FileStore()
     otomiStack = _otomiStack as jest.Mocked<OtomiStack>
 
-    otomiStack.doDeleteDeployment = jest.fn().mockImplementation(() => Promise.resolve())
-    otomiStack.doDeployment = jest.fn().mockImplementation(() => Promise.resolve())
     otomiStack.fileStore.set('env/teams/team1/settings.yaml', {
       kind: 'AplTeamSettingSet',
       metadata: {
