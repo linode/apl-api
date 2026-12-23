@@ -196,11 +196,11 @@ policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
 
 Handlers and `Resources` depend on the `TeamResource` interface (list, get, create, replace, patch, delete), not on a class. Three shapes implement it:
 
-| Shape                                 | Used by                             | How                                                                                                                                                          |
-| ------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `new TeamResources(..., rules)`       | netpols, services, builds, policies | Rules only                                                                                                                                                   |
-| Subclass of `TeamResources`           | code repos, workloads               | Overrides only the methods that differ and inherits the rest. `CodeRepos` cleans up the request, then calls `super.create`, `super.replace` or `super.patch` |
-| Own class implementing `TeamResource` | sealed secrets                      | Not an APL object and different in almost every method, so a base class adds nothing                                                                         |
+| Shape                                 | Used by                             | How                                                                                                                                                                   |
+| ------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new TeamResources(..., rules)`       | netpols, services, builds, policies | Rules only                                                                                                                                                            |
+| Subclass of `TeamResources`           | code repos, workloads               | Overrides only the methods that differ and inherits the rest. `CodeRepos` cleans up the request, then calls `super.create`, `super.replace` or `super.patch`          |
+| Own class implementing `TeamResource` | sealed secrets                      | Not an APL object and different in almost every method, so a base class adds nothing. Plain values are sealed before the commit, because that reads the cluster's key |
 
 A subclass never changes how `TeamResources` works. `TeamResources` calls none of its own public methods internally (it reads through a private lookup, not `get`), so overriding `get` can't change what an edit writes. The commit flow has no hooks: a subclass that needs its own commit calls `values.commitAndPush` itself and uses the protected building blocks `newResource`, `replacedResource` and `patchedResource`, which run the rules and the exists check. Only these and `values` are protected.
 
@@ -243,8 +243,8 @@ It also overrides `get` (adds the values from their own file), `replace` and `pa
 One resource per PR. `OtomiStack` shrinks with each step and is deleted at the end.
 
 1. **Netpols.** `ValuesRepository`, `Worktree` and the `Root` interface in `src/values/`, `TeamResources` and `createResources` in `src/resources/`, `app.locals.resources` and the netpol handlers. Netpols are the simplest case and already covered by `api-v2.authz.test.ts`.
-2. **The other v2 Team Resources**, as stacked PRs: policies, builds and services together (only rules), then code repos, workloads and sealed secrets one PR each.
-3. **Teams, users and settings.** These have Dex calls or their own storage.
+2. **The other v2 Team Resources**, as stacked PRs: policies, builds and services together (only rules), then code repos, workloads and team sealed secrets one PR each.
+3. **Teams, users and settings.** These have Dex calls or their own storage. Namespace sealed secrets (`/v2/namespaces/{namespace}/sealedsecrets`) move here too: they aren't Team Resources, and settings stores its secrets through the same code.
 4. **All v2 migrated.** v1 and alpha still write through a session `OtomiStack` (settings edits, agents, knowledge bases). The migrated-path list turns around into the shorter list of routes that still need a session.
 5. **When the last session writer is migrated or removed.** Root becomes its own class in `src/values/root.ts`, implementing the `Root` interface. It takes over from `OtomiStack`: `initGit`, `refreshGitClient`, `loadValues`, `requestSync`, `syncWithGit`, `pullLatest`, `reloadAfterPublish`, `locked`/`setLocked`/`unlockApi`, and `checkAgainstGit` from `app.ts`. `initApp` builds Root and passes it into `ValuesRepository`. The session middleware is reduced to the lock check and `OtomiStack` is deleted.
 
