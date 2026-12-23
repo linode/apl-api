@@ -6,11 +6,6 @@ import OtomiStack from 'src/otomi-stack'
 export type App = components['schemas']['App']
 export type AppEnabled = components['schemas']['AppEnabled']
 export type AppList = components['schemas']['AppList']
-export type AplKnowledgeBaseRequest = components['schemas']['AplKnowledgeBaseRequest']
-export type AplKnowledgeBaseResponse = components['schemas']['AplKnowledgeBaseResponse']
-export type AplAgentRequest = components['schemas']['AplAgentRequest']
-export type AplAgentResponse = components['schemas']['AplAgentResponse']
-export type AplAIModelResponse = components['schemas']['AplAIModelResponse']
 export type Kubecfg = components['schemas']['Kubecfg']
 export type K8sService = components['schemas']['K8sService']
 export type Netpol = components['schemas']['Netpol']
@@ -81,8 +76,6 @@ export type Otomi = Settings['otomi']
 export type AplRequestObject =
   | AplBuildRequest
   | AplCodeRepoRequest
-  | AplKnowledgeBaseRequest
-  | AplAgentRequest
   | AplNetpolRequest
   | AplPolicyRequest
   | SealedSecretManifestRequest
@@ -92,8 +85,6 @@ export type AplRequestObject =
 export type AplResponseObject =
   | AplBuildResponse
   | AplCodeRepoResponse
-  | AplKnowledgeBaseResponse
-  | AplAgentResponse
   | AplNetpolResponse
   | AplPolicyResponse
   | SealedSecretManifestResponse
@@ -114,8 +105,6 @@ export const APL_KINDS = [
   'AplCapabilitySet',
   'AplBackupCollection',
   'AplPlatformSettingSet',
-  'AkamaiKnowledgeBase',
-  'AkamaiAgent',
   'AplNamespaceSealedSecret',
   'AplTeamCodeRepo',
   'AplTeamBuild',

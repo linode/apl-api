@@ -166,22 +166,6 @@ export function getFileMaps(envDir: string): Map<AplKind, FileMap> {
     name: 'sealedsecrets',
   })
 
-  maps.set('AkamaiKnowledgeBase', {
-    kind: 'AkamaiKnowledgeBase',
-    envDir,
-    pathGlob: `${envDir}/env/teams/*/knowledgebases/*.yaml`,
-    pathTemplate: 'env/teams/{teamId}/knowledgebases/{name}.yaml',
-    name: 'knowledgebases',
-  })
-
-  maps.set('AkamaiAgent', {
-    kind: 'AkamaiAgent',
-    envDir,
-    pathGlob: `${envDir}/env/teams/*/agents/*.yaml`,
-    pathTemplate: 'env/teams/{teamId}/agents/{name}.yaml',
-    name: 'agents',
-  })
-
   maps.set('AplTeamNetworkControl', {
     kind: 'AplTeamNetworkControl',
     envDir,
