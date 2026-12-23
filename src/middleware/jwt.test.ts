@@ -32,6 +32,13 @@ const teamMemberJWT: JWT = { ...platformAdminJWT, groups: teamMemberGroups }
 const multiTeamJWT: JWT = { ...platformAdminJWT, groups: multiTeamGroups }
 const noGroupsJWT: JWT = { ...platformAdminJWT, groups: [DEX_NO_GROUPS_SENTINEL] }
 
+const createTeam = (otomiStack: OtomiStack, teamId: string) =>
+  otomiStack.fileStore.setTeamResource({
+    kind: 'AplTeamSettingSet',
+    metadata: { name: teamId, labels: { 'apl.io/teamId': teamId } },
+    spec: {},
+  })
+
 describe('JWT claims mapping', () => {
   let otomiStack: OtomiStack
 
@@ -79,15 +86,7 @@ describe('JWT claims mapping', () => {
   })
 
   test('Multiple team groups should result in the same amount of teams existing', async () => {
-    await Promise.all(
-      multiTeamUser.map(async (teamId) =>
-        otomiStack.createAplTeam({
-          kind: 'AplTeamSettingSet',
-          spec: {},
-          metadata: { name: teamId, labels: { 'apl.io/teamId': teamId } },
-        }),
-      ),
-    )
+    multiTeamUser.forEach((teamId) => createTeam(otomiStack, teamId))
     const user = getUser(multiTeamJWT, otomiStack)
     expect(user.teams).toEqual(multiTeamUser)
     expect(user.isPlatformAdmin).toBeFalsy()
@@ -95,15 +94,7 @@ describe('JWT claims mapping', () => {
 
   test("Non existing team groups should not be added to the user's list of teams", async () => {
     const extraneousTeamsList = [...multiTeamUser, 'nonexist']
-    await Promise.all(
-      extraneousTeamsList.map(async (teamId) =>
-        otomiStack.createAplTeam({
-          kind: 'AplTeamSettingSet',
-          spec: {},
-          metadata: { name: teamId, labels: { 'apl.io/teamId': teamId } },
-        }),
-      ),
-    )
+    extraneousTeamsList.forEach((teamId) => createTeam(otomiStack, teamId))
     const user = getUser(multiTeamJWT, otomiStack)
     expect(user.teams).toEqual(multiTeamUser)
     expect(user.isPlatformAdmin).toBeFalsy()
