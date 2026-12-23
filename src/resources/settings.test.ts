@@ -1,6 +1,6 @@
 import { BadRequestError, NotExistError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
-import { AplObject, buildPlatformObject, GitConfig, ObjWizard, Settings as SettingsData } from 'src/otomi-models'
+import { buildPlatformObject, GitConfig, ObjWizard, Settings as SettingsData } from 'src/otomi-models'
 import { encryptAndMergeSecrets, sealedSecretManifest } from 'src/utils/sealedSecretUtils'
 import { fakeValues } from './fake-values'
 import { Settings } from './settings'
