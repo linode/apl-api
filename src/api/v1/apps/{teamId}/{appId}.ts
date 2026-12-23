@@ -1,5 +1,6 @@
 import { Response } from 'express'
 import { App, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 /**
  * GET /v1/apps/{teamId}/{appId}
@@ -15,6 +16,6 @@ export const getTeamApp = async (req: OpenApiRequestExt, res: Response): Promise
  * Edit a team app
  */
 export const editApp = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
-  const { teamId, appId } = req.params
-  res.json(await req.otomi.editApp(teamId, appId, req.body as App))
+  const { appId } = req.params
+  res.json(await resources(req).apps.edit(req.user.email, appId, req.body as App))
 }

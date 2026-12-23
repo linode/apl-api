@@ -1,7 +1,8 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { ensureStatus } from 'src/api/response-utils'
-import { AplCatalogRequest, OpenApiRequestExt } from 'src/otomi-models'
+import { AplCatalogRequest, DeepPartial, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:catalogs')
 
@@ -12,7 +13,7 @@ const debug = Debug('otomi:api:v2:catalogs')
 export const getAplCatalog = (req: OpenApiRequestExt, res: Response): void => {
   const { catalogId } = req.params
   debug(`getAplCatalog(${catalogId})`)
-  const data = req.otomi.getAplCatalog(catalogId)
+  const data = resources(req).catalogs.get(catalogId)
   res.json(ensureStatus(data))
 }
 
@@ -23,7 +24,7 @@ export const getAplCatalog = (req: OpenApiRequestExt, res: Response): void => {
 export const editAplCatalog = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { catalogId } = req.params
   debug(`editAplCatalog(${catalogId})`)
-  const data = await req.otomi.editAplCatalog(catalogId, req.body as AplCatalogRequest)
+  const data = await resources(req).catalogs.replace(req.user.email, catalogId, req.body as AplCatalogRequest)
   res.json(ensureStatus(data))
 }
 
@@ -34,7 +35,11 @@ export const editAplCatalog = async (req: OpenApiRequestExt, res: Response): Pro
 export const patchAplCatalog = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { catalogId } = req.params
   debug(`patchAplCatalog(${catalogId})`)
-  const data = await req.otomi.editAplCatalog(catalogId, req.body as AplCatalogRequest, true)
+  const data = await resources(req).catalogs.patch(
+    req.user.email,
+    catalogId,
+    req.body as DeepPartial<AplCatalogRequest>,
+  )
   res.json(ensureStatus(data))
 }
 
@@ -45,6 +50,6 @@ export const patchAplCatalog = async (req: OpenApiRequestExt, res: Response): Pr
 export const deleteAplCatalog = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { catalogId } = req.params
   debug(`deleteAplCatalog(${catalogId})`)
-  await req.otomi.deleteAplCatalog(catalogId)
+  await resources(req).catalogs.delete(req.user.email, catalogId)
   res.status(200).end()
 }

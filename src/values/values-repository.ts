@@ -2,7 +2,7 @@ import Debug from 'debug'
 import { ApiLockedError, GitConflictError } from 'src/error'
 import { Git } from 'src/git'
 import { getResourceFilePath } from 'src/fileStore/file-map'
-import { AplKind, AplObject } from 'src/otomi-models'
+import { AplKind, AplObject, GitConfig } from 'src/otomi-models'
 import { getSanitizedErrorMessage } from 'src/utils'
 import { Root } from './root'
 import { Worktree, WorktreeWriter } from './worktree'
@@ -34,12 +34,52 @@ export class ValuesRepository {
     return Array.from(this.root.fileStore.getNamespaceResourcesByKind(kind, namespace).values())
   }
 
+  getPlatformResource(kind: AplKind, name: string): AplObject | undefined {
+    return this.root.fileStore.getPlatformResource(kind, name)
+  }
+
+  getPlatformResources(kind: AplKind): AplObject[] {
+    return Array.from(this.root.fileStore.getPlatformResourcesByKind(kind).values())
+  }
+
   getTeamIds(): string[] {
     return this.root.fileStore.getTeamIds()
   }
 
   isAppEnabled(name: string): boolean {
     return Boolean(this.root.fileStore.get(getResourceFilePath('AplApp', name))?.spec?.enabled)
+  }
+
+  get gitConfig(): GitConfig {
+    return this.root.gitConfig
+  }
+
+  async testRemote(gitConfig: GitConfig): Promise<boolean> {
+    return this.root.git.testRemoteConnection(gitConfig)
+  }
+
+  /** Commits the change and pushes it to the new remote only. Root follows once useGitConfig switches it. */
+  async commitToNewRemote(
+    editor: string,
+    gitConfig: GitConfig,
+    write: (worktree: WorktreeWriter) => Promise<void>,
+  ): Promise<void> {
+    const worktree = await Worktree.create(this.root.git)
+    try {
+      await write(worktree)
+      await worktree.git.commit(editor)
+      await worktree.git.pushToNewRemote(gitConfig)
+    } catch (e) {
+      e.message = getSanitizedErrorMessage(e)
+      throw e
+    } finally {
+      await this.removeWorktree(worktree)
+    }
+  }
+
+  async useGitConfig(gitConfig: GitConfig): Promise<void> {
+    this.root.gitConfig = gitConfig
+    await this.root.refreshGitClient()
   }
 
   /** Writes one change in a new worktree as one commit, and updates Root once it is pushed. */
@@ -53,10 +93,14 @@ export class ValuesRepository {
       else if (base !== this.latestSha()) throw new GitConflictError('The checks read a newer Root than the worktree')
       return result
     } finally {
-      await this.root.git
-        .removeWorktree(worktree.git.path)
-        .catch((e) => debug(`Removing worktree failed: ${getSanitizedErrorMessage(e)}`))
+      await this.removeWorktree(worktree)
     }
+  }
+
+  private async removeWorktree(worktree: Worktree): Promise<void> {
+    await this.root.git
+      .removeWorktree(worktree.git.path)
+      .catch((e) => debug(`Removing worktree failed: ${getSanitizedErrorMessage(e)}`))
   }
 
   /** Root's checks may have seen commits the worktree lacks; with nothing to commit, that would hide a lost write. */

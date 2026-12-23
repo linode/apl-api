@@ -1,7 +1,7 @@
 import { ApiLockedError, GitConflictError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
 import { Git } from 'src/git'
-import type { AplTeamObject } from 'src/otomi-models'
+import type { AplTeamObject, GitConfig } from 'src/otomi-models'
 import type { Root } from './root'
 import { ValuesRepository } from './values-repository'
 import { Worktree } from './worktree'
@@ -41,6 +41,8 @@ describe('ValuesRepository.commitAndPush', () => {
       locked: false,
       requestSync: jest.fn().mockResolvedValue(undefined),
       reloadAfterPublish: jest.fn(),
+      gitConfig: {} as GitConfig,
+      refreshGitClient: jest.fn(),
     }
     jest.spyOn(Worktree, 'create').mockResolvedValue(fakeWorktree(save) as unknown as Worktree)
     values = new ValuesRepository(root)
