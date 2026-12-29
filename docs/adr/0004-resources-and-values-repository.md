@@ -78,6 +78,161 @@ flowchart TB
     git --> remote
 ```
 
+#### Application composition
+
+```mermaid
+classDiagram
+    direction TB
+
+    class InitApp["initApp"] {
+        <<composition root>>
+    }
+    class CreateResources["createResources(values)"] {
+        <<factory>>
+    }
+    class Resources {
+        <<interface>>
+        resource registry in app.locals
+    }
+    class Handler["API handlers"]
+    class Root
+    class TeamResources
+    class CodeRepos
+    class Workloads
+    class Policies
+    class SealedSecrets
+    class OtherResources["Other resource classes"]
+
+    InitApp ..> Root : creates unless supplied
+    InitApp ..> CreateResources : calls
+    InitApp ..> Handler : registers routes
+    InitApp ..> Resources : stores in app.locals
+    CreateResources ..> Resources : returns
+    CreateResources ..> TeamResources : creates netpols · services · builds
+    CreateResources ..> CodeRepos : creates
+    CreateResources ..> Workloads : creates
+    CreateResources ..> Policies : creates
+    CreateResources ..> SealedSecrets : creates
+    CreateResources ..> OtherResources : creates
+    Handler ..> Resources : resolves resources(req)
+```
+
+#### Class hierarchy and dependencies
+
+The diagrams split at `TeamResources`: the first shows how handlers reach it, and the second shows its implementations and dependencies.
+
+**Handlers and Team Resource contract**
+
+```mermaid
+classDiagram
+    direction TB
+
+    class Resources {
+        <<interface>>
+        resource registry in app.locals
+    }
+    class Handler["API handlers"] {
+        calls resources(req)
+    }
+    class TeamResource {
+        <<interface>>
+        list · get · create · replace · patch · delete
+    }
+    class TeamResources {
+        shared implementation
+    }
+    class SealedSecrets
+
+    Handler ..> Resources : resolves resources(req)
+    Resources o-- TeamResource : aggregates TeamResource instances
+    TeamResource <|.. TeamResources : implements
+    TeamResource <|.. SealedSecrets : implements
+```
+
+**TeamResources implementations and dependencies**
+
+```mermaid
+classDiagram
+    direction TB
+
+    class TeamResources {
+        shared implementation
+    }
+    class TeamResourceRules {
+        <<interface>>
+        checkNew · checkChange
+    }
+    class CodeRepos
+    class Workloads
+    class Policies
+    class ValuesRepository {
+        reads · commitAndPush(editor, callback)
+    }
+    class WorktreeWriter {
+        <<type alias>>
+        write · delete · writeText
+    }
+    TeamResources <|-- CodeRepos : extends
+    TeamResources <|-- Workloads : extends
+    TeamResources <|-- Policies : extends
+    TeamResources o-- TeamResourceRules : aggregates supplied rules
+    TeamResources --> ValuesRepository : injected via constructor
+    TeamResources ..> WorktreeWriter : writes in callback
+```
+
+#### Separate resource classes
+
+The grouped node represents separate classes, not a shared base class. Each receives the shared `ValuesRepository`.
+
+```mermaid
+classDiagram
+    direction TB
+
+    class OtherResources["Teams · Users · Session · Settings · Apps · Catalogs · Kubernetes · CloudShells · Maintenance · ..."] {
+        separate resource classes
+    }
+    class ValuesRepository
+    class Dex {
+        <<external>>
+    }
+    class Cluster["Kubernetes API"] {
+        <<external>>
+    }
+    class Gitea {
+        <<external>>
+    }
+    class Harbor {
+        <<external>>
+    }
+    class LinodeAPI["Linode API / Object Storage"] {
+        <<external>>
+    }
+
+    OtherResources --> ValuesRepository : injected via constructor
+    OtherResources ..> Dex : Teams · Users
+    OtherResources ..> Cluster : Apps · Kubernetes · CloudShells · Settings
+    OtherResources ..> Gitea : Maintenance
+    OtherResources ..> Harbor : Maintenance
+    OtherResources ..> LinodeAPI : Session regions · Settings object-storage wizard
+```
+
+#### UML arrow legend
+
+| Arrow                        | Meaning                                                                                                                          | Example in the diagram                                              |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Solid line, hollow triangle  | **Inheritance / generalization:** `B` is a specialized subclass of `A`, sharing its behavior; the triangle points to the parent. | `TeamResources <\|-- CodeRepos`                                     |
+| Dashed line, hollow triangle | **Realization:** `B` implements or structurally satisfies `A`; the triangle points to the contract.                              | `TeamResource <\|.. TeamResources`                                  |
+| Dashed arrow                 | **Dependency:** `A` uses, creates, or calls `B`; the arrow points to the dependency.                                             | `TeamResources ..> WorktreeWriter`                                  |
+| Solid arrow                  | **Navigable association:** `A` holds or uses a reference to `B`.                                                                 | `TeamResources --> ValuesRepository`                                |
+| Solid line, hollow diamond   | **Aggregation:** `A` groups/references `B`, which can exist independently of `A`; the diamond is on `A`.                         | `Resources o-- TeamResource`; `TeamResources o-- TeamResourceRules` |
+| Solid line, filled diamond   | **Composition:** `B` is an exclusive part of `A` and cannot outlive it; the diamond is on `A`.                                   | None asserted in these diagrams.                                    |
+
+The `<<factory>>`, `<<composition root>>`, and `<<external>>` labels are UML stereotypes, not arrows. A composition root is where objects are wired together; it does not imply a UML composition relationship. The labeled constructor associations in the resource diagrams show manual dependency injection. External-system dependency arrows are labeled with the resource and operation involved.
+
+`Root` holds a `FileStore`, but the field is public and can be replaced when values reload, so the code does not establish an exclusive lifetime relationship. `WorktreeWriter` is a TypeScript `Pick` type, not a separately declared interface; `Worktree` satisfies it structurally. Rule objects likewise satisfy `TeamResourceRules` structurally.
+
+`createResources(values)` is the **factory**: it constructs the resource instances and returns the `Resources` registry. `initApp` is the **composition root**: it creates `Root` and `ValuesRepository`, calls the factory, then stores the registry in `app.locals`. This is **manual dependency injection**, not a DI container. Handlers retrieve the registry through `resources(req)` rather than receiving it in their constructors. The grouped `OtherResources` node stands for the separately implemented classes listed in `src/resources/index.ts`; it is not a shared base class.
+
 | Layer     | Folder                         | Knows about                                    | Does not know about                  |
 | --------- | ------------------------------ | ---------------------------------------------- | ------------------------------------ |
 | HTTP      | `src/app.ts`, `src/middleware` | Express, JWT, authz, the API lock              | Resources, git                       |
