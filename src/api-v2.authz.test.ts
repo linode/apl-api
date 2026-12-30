@@ -10,6 +10,7 @@ import { FileStore } from './fileStore/file-store'
 import { Git } from './git'
 import { getSessionStack } from './middleware'
 import { AplKind, SealedSecretManifestResponse } from './otomi-models'
+import { Resources } from './resources'
 import * as getValuesSchemaModule from './utils'
 
 const platformAdminToken = getToken(['platform-admin'])
@@ -310,13 +311,6 @@ describe('API V2 authz tests', () => {
       'deleteAplBuild',
       'getAllAplBuilds',
       'getTeamAplBuilds',
-      // Network Policies
-      'createAplNetpol',
-      'getAplNetpol',
-      'editAplNetpol',
-      'deleteAplNetpol',
-      'getAllAplNetpols',
-      'getTeamAplNetpols',
       // Policies
       'getAplPolicy',
       'editAplPolicy',
@@ -400,11 +394,14 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'getAllAplBuilds').mockReturnValue([mockBuildResource] as any)
     jest.spyOn(otomiStack, 'getTeamAplBuilds').mockReturnValue([mockBuildResource] as any)
 
-    jest.spyOn(otomiStack, 'createAplNetpol').mockResolvedValue(mockNetpolResource as any)
-    jest.spyOn(otomiStack, 'getAplNetpol').mockReturnValue(mockNetpolResource as any)
-    jest.spyOn(otomiStack, 'editAplNetpol').mockResolvedValue(mockNetpolResource as any)
-    jest.spyOn(otomiStack, 'getAllAplNetpols').mockReturnValue([mockNetpolResource] as any)
-    jest.spyOn(otomiStack, 'getTeamAplNetpols').mockReturnValue([mockNetpolResource] as any)
+    const { netpols } = app.locals.resources as Resources
+    jest.spyOn(netpols, 'create').mockResolvedValue(mockNetpolResource as any)
+    jest.spyOn(netpols, 'get').mockReturnValue(mockNetpolResource as any)
+    jest.spyOn(netpols, 'replace').mockResolvedValue(mockNetpolResource as any)
+    jest.spyOn(netpols, 'patch').mockResolvedValue(mockNetpolResource as any)
+    jest.spyOn(netpols, 'delete').mockResolvedValue(undefined)
+    jest.spyOn(netpols, 'listAll').mockReturnValue([mockNetpolResource] as any)
+    jest.spyOn(netpols, 'listForTeam').mockReturnValue([mockNetpolResource] as any)
 
     jest.spyOn(otomiStack, 'getAplPolicy').mockReturnValue(mockPolicyResource as any)
     jest.spyOn(otomiStack, 'editAplPolicy').mockResolvedValue(mockPolicyResource as any)

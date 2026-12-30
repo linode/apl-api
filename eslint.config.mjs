@@ -103,6 +103,14 @@ export default defineConfig([
       'prettier/prettier': 'error',
     },
   },
+  // A write that isn't awaited inside commitAndPush can land after the commit, see docs/adr/0004
+  {
+    files: ['src/values/**/*.ts', 'src/resources/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'error',
+    },
+  },
   // Test files specific configuration
   {
     files: ['**/*.test.ts', '**/stubs/**/*.ts'],

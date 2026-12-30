@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:netpols')
 
@@ -10,6 +11,6 @@ const debug = Debug('otomi:api:v2:netpols')
  */
 export const getAllAplNetpols = (req: OpenApiRequestExt, res: Response): void => {
   debug('getAllNetpols')
-  const v = req.otomi.getAllAplNetpols()
+  const v = resources(req).netpols.listAll()
   res.json(v)
 }

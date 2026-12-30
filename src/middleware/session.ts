@@ -8,8 +8,9 @@ import { Server } from 'socket.io'
 import { ApiLockedError, ApiNotReadyError } from 'src/error'
 import { verifyJwt } from 'src/jwt-verification'
 import { OpenApiRequestExt } from 'src/otomi-models'
-import { default as OtomiStack, rootPath } from 'src/otomi-stack'
+import { default as OtomiStack } from 'src/otomi-stack'
 import { API_NAMESPACE, cleanEnv, EDITOR_INACTIVITY_TIMEOUT } from 'src/validators'
+import { GIT_WORKTREES_PATH } from 'src/values/worktree'
 import { v4 as uuidv4 } from 'uuid'
 import { setApiStatusInConfigMap } from '../k8s-operations'
 import { getSanitizedErrorMessage } from '../utils'
@@ -65,14 +66,14 @@ export const lockApi = async (): Promise<void> => {
 
 export const cleanAllSessions = async (): Promise<void> => {
   debug(`Cleaning all editor sessions`)
-  await rm(rootPath, { recursive: true, force: true })
+  await rm(GIT_WORKTREES_PATH, { recursive: true, force: true })
   sessions = {}
 }
 
 export const cleanSession = async (sessionId: string): Promise<void> => {
   debug(`Cleaning session ${sessionId}`)
   const session = sessions[sessionId]
-  const worktreePath = join(rootPath, sessionId)
+  const worktreePath = join(GIT_WORKTREES_PATH, sessionId)
   if (session?.git) {
     try {
       await readOnlyStack.git.removeWorktree(worktreePath)
@@ -86,6 +87,9 @@ export const cleanSession = async (sessionId: string): Promise<void> => {
   }
   delete sessions[sessionId]
 }
+
+// These routes open their own worktree through the ValuesRepository; the list goes away with OtomiStack, see docs/adr/0004
+const migratedPaths = [/^\/v2\/netpols$/i, /^\/v2\/teams\/[^/]+\/netpols(\/|$)/i]
 
 let io: Server
 export const getIo = () => io
@@ -185,6 +189,8 @@ export function sessionMiddleware(server: http.Server): RequestHandler {
     if (['patch', 'post', 'put', 'delete'].includes(req.method.toLowerCase())) {
       // Block all write operations when the API is locked (git migration completed)
       if (readOnlyStack?.locked) throw new ApiLockedError()
+      const path = req.path.replace(/\/$/, '')
+      if (migratedPaths.some((pattern) => pattern.test(path))) return next()
 
       // bootstrap session stack with unique sessionId to manipulate data
       const sessionId = uuidv4() as string
