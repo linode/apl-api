@@ -12,11 +12,14 @@ import {
   AplServiceResponse,
   AplWorkloadRequest,
   AplWorkloadResponse,
+  SealedSecretManifestRequest,
+  SealedSecretManifestResponse,
 } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
 import { buildRules } from './builds'
 import { CodeRepos } from './coderepos'
 import { netpolRules } from './netpols'
+import { SealedSecrets } from './sealedsecrets'
 import { serviceRules } from './services'
 import { TeamResource, TeamResources } from './team-resources'
 import { Workloads } from './workloads'
@@ -27,6 +30,7 @@ export interface Resources {
   codeRepos: TeamResource<AplCodeRepoRequest, AplCodeRepoResponse>
   netpols: TeamResource<AplNetpolRequest, AplNetpolResponse>
   policies: TeamResource<AplPolicyRequest, AplPolicyResponse>
+  sealedSecrets: TeamResource<SealedSecretManifestRequest, SealedSecretManifestResponse>
   workloads: TeamResource<AplWorkloadRequest, AplWorkloadResponse>
 }
 
@@ -42,6 +46,7 @@ export function createResources(values: ValuesRepository): Resources {
     codeRepos: new CodeRepos(values),
     netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
     policies: new TeamResources(values, 'AplTeamPolicy', 'Policy'),
+    sealedSecrets: new SealedSecrets(values),
     workloads: new Workloads(values),
   }
 }

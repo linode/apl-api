@@ -276,13 +276,6 @@ describe('API V2 authz tests', () => {
       'getAplCatalogCharts',
       'getAplCatalogChart',
       'refreshBYOCatalogCache',
-      // Sealed Secrets
-      'createAplSealedSecret',
-      'getAplSealedSecret',
-      'editAplSealedSecret',
-      'deleteAplSealedSecret',
-      'getAllAplSealedSecrets',
-      'getAplSealedSecrets',
       // CloudTTY
       'connectCloudtty',
       'deleteCloudtty',
@@ -325,12 +318,6 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'getAplCatalogChart').mockResolvedValue({} as any)
     jest.spyOn(otomiStack, 'refreshBYOCatalogCache').mockResolvedValue(undefined)
 
-    jest.spyOn(otomiStack, 'createAplSealedSecret').mockResolvedValue(mockSealedSecretResource as any)
-    jest.spyOn(otomiStack, 'getAplSealedSecret').mockResolvedValue(mockSealedSecretResource as any)
-    jest.spyOn(otomiStack, 'editAplSealedSecret').mockResolvedValue(mockSealedSecretResource as any)
-    jest.spyOn(otomiStack, 'getAllAplSealedSecrets').mockReturnValue([mockSealedSecretResource] as any)
-    jest.spyOn(otomiStack, 'getAplSealedSecrets').mockReturnValue([mockSealedSecretResource] as any)
-
     // Namespace-scoped sealed secrets (operator-owned + arbitrary namespace routes)
     jest.spyOn(otomiStack, 'getAplNamespaceSealedSecrets').mockReturnValue([mockOperatorSealedSecretResource] as any)
     jest.spyOn(otomiStack, 'getAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
@@ -338,7 +325,8 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'editAplNamespaceSealedSecret').mockResolvedValue(mockOperatorSealedSecretResource as any)
     jest.spyOn(otomiStack, 'deleteAplNamespaceSealedSecret').mockResolvedValue(undefined as any)
 
-    const { aplServices, builds, codeRepos, netpols, policies, workloads } = app.locals.resources as Resources
+    const { aplServices, builds, codeRepos, netpols, policies, sealedSecrets, workloads } = app.locals
+      .resources as Resources
     const mockResource = (resource: Resources[keyof Resources], mock: any) => {
       jest.spyOn(resource, 'create').mockResolvedValue(mock)
       jest.spyOn(resource, 'get').mockReturnValue(mock)
@@ -353,6 +341,7 @@ describe('API V2 authz tests', () => {
     mockResource(codeRepos, mockCodeRepoResource)
     mockResource(netpols, mockNetpolResource)
     mockResource(policies, mockPolicyResource)
+    mockResource(sealedSecrets, mockSealedSecretResource)
     mockResource(workloads, mockWorkloadResource)
 
     jest.spyOn(otomiStack, 'createAplTeam').mockResolvedValue(mockTeam1Resource as any)
@@ -898,7 +887,7 @@ describe('API V2 authz tests', () => {
     describe('GET /v2/sealedsecrets (cross-team collection)', () => {
       beforeEach(() => {
         jest
-          .spyOn(otomiStack, 'getAllAplSealedSecrets')
+          .spyOn((app.locals.resources as Resources).sealedSecrets, 'listAll')
           .mockReturnValue([mockSealedSecretResource, mockSealedSecretResourceTeam2] as any)
       })
 
@@ -925,7 +914,7 @@ describe('API V2 authz tests', () => {
           withoutStatus as SealedSecretManifestResponse,
           { ...withoutStatus, metadata: { ...withoutStatus.metadata, name: 'other' }, status: existingStatus },
         ]
-        jest.spyOn(otomiStack, 'getAllAplSealedSecrets').mockReturnValue(secrets)
+        jest.spyOn((app.locals.resources as Resources).sealedSecrets, 'listAll').mockReturnValue(secrets)
         jest.spyOn(otomiStack, 'getAplNamespaceSealedSecrets').mockReturnValue(secrets)
 
         const all = await agent
