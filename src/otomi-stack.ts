@@ -34,24 +34,20 @@ import {
   AplAgentRequest,
   AplAgentResponse,
   AplAIModelResponse,
-  AplBuildRequest,
   AplBuildResponse,
   AplCatalogChartResponse,
   AplCatalogRequest,
   AplCatalogResponse,
-  AplCodeRepoRequest,
   AplCodeRepoResponse,
   AplKind,
   AplKnowledgeBaseRequest,
   AplKnowledgeBaseResponse,
-  AplNetpolRequest,
   AplNetpolResponse,
   AplObject,
   AplPlatformObject,
   AplPolicyRequest,
   AplPolicyResponse,
   AplRecord,
-  AplServiceRequest,
   AplServiceResponse,
   AplTeamObject,
   AplTeamSettingsRequest,
@@ -59,7 +55,6 @@ import {
   AplWorkloadRequest,
   AplWorkloadResponse,
   App,
-  Build,
   buildPlatformObject,
   buildTeamObject,
   Cloudtty,
@@ -67,7 +62,6 @@ import {
   DeepPartial,
   GitConfig,
   K8sService,
-  Netpol,
   ObjWizard,
   Policies,
   Policy,
@@ -165,12 +159,7 @@ import {
   verifyDexPassword,
   withDexGroupLock,
 } from './clients/dexClient'
-import {
-  extractRepositoryRefs,
-  getAuthenticatedGitClient,
-  getGiteaRepoUrls,
-  normalizeRepoUrl,
-} from './utils/codeRepoUtils'
+import { extractRepositoryRefs, getAuthenticatedGitClient, getGiteaRepoUrls } from './utils/codeRepoUtils'
 import {
   createGiteaAdminClient,
   GiteaAdminClient,
@@ -1605,99 +1594,12 @@ export default class OtomiStack {
     return Array.from(files.values()) as AplCodeRepoResponse[]
   }
 
-  async createAplCodeRepo(teamId: string, data: AplCodeRepoRequest): Promise<AplCodeRepoResponse> {
-    const existingRepos = this.getTeamAplCodeRepos(teamId)
-
-    const isExternalRepo = data.spec.gitService !== 'gitea'
-
-    const repositoryUrl = isExternalRepo
-      ? normalizeRepoUrl(
-          data.spec.repositoryUrl,
-          data.spec.private ?? false,
-          false, // SSH is not allowed
-        )
-      : data.spec.repositoryUrl.trim().replace(/\/$/, '')
-
-    if (!repositoryUrl) {
-      throw new Error('Invalid repository URL')
-    }
-
-    const normalizeForComparison = (repo: AplCodeRepoResponse) => {
-      if (repo.spec.gitService === 'gitea') {
-        return repo.spec.repositoryUrl.trim().replace(/\/$/, '')
-      }
-
-      return normalizeRepoUrl(repo.spec.repositoryUrl, repo.spec.private ?? false, false)
-    }
-
-    const allRepoUrls = existingRepos
-      .map(normalizeForComparison)
-      .filter((repoUrl): repoUrl is string => Boolean(repoUrl))
-
-    if (allRepoUrls.includes(repositoryUrl)) {
-      throw new AlreadyExists('Code repository URL already exists')
-    }
-
-    const allNames = existingRepos.map((repo) => repo.metadata.name)
-
-    if (allNames.includes(data.metadata.name)) {
-      throw new AlreadyExists('Code repo name already exists')
-    }
-
-    const sanitizedData: AplCodeRepoRequest = {
-      ...data,
-      spec: {
-        ...data.spec,
-        repositoryUrl,
-      },
-    }
-
-    if (!sanitizedData.spec.private) {
-      unset(sanitizedData.spec, 'secret')
-    }
-
-    if (sanitizedData.spec.gitService === 'gitea') {
-      unset(sanitizedData.spec, 'private')
-    }
-
-    const teamObject = toTeamObject(teamId, sanitizedData)
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-
-    await this.doDeployment(aplRecord)
-
-    return aplRecord.content as AplCodeRepoResponse
-  }
-
   getAplCodeRepo(teamId: string, name: string): AplCodeRepoResponse {
     const codeRepo = this.fileStore.getTeamResource('AplTeamCodeRepo', teamId, name)
     if (!codeRepo) {
       throw new NotExistError(`Code repo ${name} not found in team ${teamId}`)
     }
     return codeRepo as AplCodeRepoResponse
-  }
-
-  async editAplCodeRepo(
-    teamId: string,
-    name: string,
-    data: DeepPartial<AplCodeRepoRequest>,
-    patch = false,
-  ): Promise<AplCodeRepoResponse> {
-    if (!data.spec?.private) unset(data.spec, 'secret')
-    if (data.spec?.gitService === 'gitea') unset(data.spec, 'private')
-
-    const existing = this.getAplCodeRepo(teamId, name)
-    const updatedSpec = patch ? merge(cloneDeep(existing.spec), data.spec) : { ...existing.spec, ...data.spec }
-
-    const teamObject = buildTeamObject(existing, updatedSpec)
-
-    const aplRecord = await this.saveTeamConfigItem(teamObject)
-    await this.doDeployment(aplRecord)
-    return aplRecord.content as AplCodeRepoResponse
-  }
-
-  async deleteAplCodeRepo(teamId: string, name: string): Promise<void> {
-    const filePath = await this.deleteTeamConfigItem('AplTeamCodeRepo', teamId, name)
-    await this.doDeleteDeployment([filePath])
   }
 
   async getRepoBranches(codeRepoName: string, teamId: string): Promise<string[]> {

@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:codeRepos')
 
@@ -10,6 +11,6 @@ const debug = Debug('otomi:api:v2:codeRepos')
  */
 export const getAllAplCodeRepos = (req: OpenApiRequestExt, res: Response): void => {
   debug('getAllCodeRepos')
-  const v = req.otomi.getAllAplCodeRepos()
+  const v = resources(req).codeRepos.listAll()
   res.json(v)
 }

@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { AplCodeRepoRequest, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:codeRepos')
 
@@ -11,7 +12,7 @@ const debug = Debug('otomi:api:v2:teams:codeRepos')
 export const getTeamAplCodeRepos = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId } = req.params
   debug(`getTeamCodeRepos(${teamId})`)
-  const v = req.otomi.getTeamAplCodeRepos(teamId)
+  const v = resources(req).codeRepos.listForTeam(teamId)
   res.json(v)
 }
 
@@ -22,6 +23,6 @@ export const getTeamAplCodeRepos = (req: OpenApiRequestExt, res: Response): void
 export const createAplCodeRepo = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId } = req.params
   debug(`createCodeRepos(${teamId}, ...)`)
-  const v = await req.otomi.createAplCodeRepo(teamId, req.body as AplCodeRepoRequest)
+  const v = await resources(req).codeRepos.create(req.user.email, teamId, req.body as AplCodeRepoRequest)
   res.json(v)
 }
