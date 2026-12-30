@@ -11,7 +11,7 @@ type Request = SealedSecretManifestRequest
 type Response = SealedSecretManifestResponse
 type Template = Request['spec']['template']
 
-function replacedSecret(existing: Response, name: string, request: DeepPartial<Request>): Request {
+export function replacedSecret(existing: Response, name: string, request: DeepPartial<Request>): Request {
   const { template } = request.spec ?? {}
   return {
     kind: 'SealedSecret',
@@ -27,7 +27,7 @@ function replacedSecret(existing: Response, name: string, request: DeepPartial<R
   }
 }
 
-function patchedSecret(existing: Response, name: string, request: DeepPartial<Request>): Request {
+export function patchedSecret(existing: Response, name: string, request: DeepPartial<Request>): Request {
   return {
     kind: 'SealedSecret',
     metadata: { name },

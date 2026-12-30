@@ -94,6 +94,9 @@ const migratedPaths = [
   /^\/v1\/users(\/[^/]+)?$/i,
   /^\/v1\/teams\/[^/]+\/users$/i,
   /^\/v2\/user\/(logout|reset-password)$/i,
+  /^\/v1\/settings\/[^/]+$/i,
+  /^\/v1\/objwizard$/i,
+  /^\/v2\/namespaces\/[^/]+\/sealedsecrets(\/[^/]+)?$/i,
   /^\/v2\/(netpols|services|builds|policies|coderepos|workloads|sealedsecrets)$/i,
   /^\/v2\/teams\/[^/]+\/(netpols|services|builds|policies|coderepos|workloads|sealedsecrets)(\/|$)/i,
 ]

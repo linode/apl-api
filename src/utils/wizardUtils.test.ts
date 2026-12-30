@@ -126,7 +126,7 @@ describe('ObjectStorageClient', () => {
       jest.spyOn(otomiStack, 'getSettings').mockResolvedValue({
         cluster: { domainSuffix, provider: 'linode' },
       } as any)
-      const result: ObjWizard = await otomiStack.createObjWizard(data)
+      const result: ObjWizard = await otomiStack.createObjWizard(data, jest.fn())
 
       expect(result.status).toBe('error')
       expect(result.errorMessage).toBe('Cluster name is not found.')
