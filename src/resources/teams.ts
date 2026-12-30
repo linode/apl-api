@@ -91,6 +91,6 @@ export class Teams {
 
   private async write(worktree: WorktreeWriter, team: Response): Promise<Response> {
     await worktree.write(team)
-    return team
+    return withoutPassword(team)
   }
 }

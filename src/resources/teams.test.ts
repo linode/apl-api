@@ -88,6 +88,15 @@ describe('Teams', () => {
     expect(patched.spec.alerts).toEqual({ repeatInterval: '3h', groupInterval: '5m' })
   })
 
+  it('returns writes without the password and keeps it in the stored team', async () => {
+    const created = await teams.create(user, request('green', { password: 'secret' }))
+    const replaced = await teams.replace(user, 'blue', request('blue', { alerts: { groupInterval: '5m' } }))
+    const patched = await teams.patch(user, 'red', { spec: { alerts: { groupInterval: '5m' } } })
+
+    for (const team of [created, replaced, patched]) expect(team.spec).not.toHaveProperty('password')
+    expect(commits.map((commit) => commit.written[0].spec.password)).toEqual(['secret', 'secret', 'secret'])
+  })
+
   it('throws NotExistError for a missing team', async () => {
     expect(() => teams.get('green')).toThrow(NotExistError)
     await expect(teams.replace(user, 'green', request('green'))).rejects.toThrow(NotExistError)
