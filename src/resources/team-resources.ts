@@ -65,7 +65,7 @@ export class TeamResources<Request extends AplRequestObject, Response extends Ap
   private newResource(teamId: string, request: Request): AplTeamObject {
     this.rules.checkNew?.(request)
     this.assertNew(teamId, request.metadata.name)
-    return toTeamObject(teamId, request)
+    return { ...toTeamObject(teamId, request), kind: this.kind }
   }
 
   private assertNew(teamId: string, name: string): void {

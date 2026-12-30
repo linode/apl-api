@@ -70,6 +70,15 @@ describe('TeamResources', () => {
     expect(commits).toEqual([{ editor: 'editor@test', written: [created], deleted: [] }])
   })
 
+  it('stores its own kind, whatever kind the request has', async () => {
+    const created = await netpols.create(user, 'demo', {
+      ...netpol('new', {}),
+      kind: 'AplTeamWorkload',
+    } as unknown as AplNetpolRequest)
+
+    expect(created.kind).toBe('AplTeamNetworkControl')
+  })
+
   it('rejects a short or taken name without committing', async () => {
     await expect(netpols.create(user, 'demo', netpol('a', {}) as AplNetpolRequest)).rejects.toThrow(ValidationError)
     await expect(netpols.create(user, 'demo', netpol('existing', {}) as AplNetpolRequest)).rejects.toThrow(
