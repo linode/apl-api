@@ -69,7 +69,7 @@ export class ValuesRepository {
 
   private updateRoot(changes: Worktree['changes']): void {
     for (const [filePath, content] of changes) {
-      if (content) this.root.fileStore.set(filePath, content)
+      if (content !== undefined) this.root.fileStore.set(filePath, content)
       else this.root.fileStore.delete(filePath)
     }
     this.root.reloadAfterPublish()

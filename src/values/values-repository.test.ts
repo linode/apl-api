@@ -80,6 +80,15 @@ describe('ValuesRepository.commitAndPush', () => {
     expect(root.fileStore.get(valuesPath)).toBe('replicas: 2')
   })
 
+  it('keeps an empty text file in Root', async () => {
+    const valuesPath = 'env/teams/demo/workloadValues/web.yaml'
+    root.fileStore.set(valuesPath, 'replicas: 2' as never)
+
+    await values.commitAndPush('editor@test', async (worktree) => worktree.writeText(valuesPath, ''))
+
+    expect(root.fileStore.get(valuesPath)).toBe('')
+  })
+
   it('leaves Root alone when there was nothing to commit', async () => {
     save.mockResolvedValue(false)
 
