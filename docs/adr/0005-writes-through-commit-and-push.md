@@ -58,7 +58,9 @@ They run in the resource, before or after `commitAndPush`, in the same order as 
 
 ### The API lock is checked twice
 
-`gateMiddleware` rejects every write while the API is locked, and `commitAndPush` checks again before saving. Checking only on save would let a team delete change Dex and then fail on git. The second check covers a git migration that starts while a write runs.
+The API is locked while it moves to another values repository: when the git settings point to a new remote or branch (`PUT /v2/git`), Root clones the new repository and refuses writes until it is loaded. This happens once, when a platform moves its values to another repository.
+
+`gateMiddleware` refuses a write before the resource starts, so a team delete can't remove users from Dex and then fail on git. `commitAndPush` checks again before saving, for a migration that starts while a write runs.
 
 ## Considered Options
 

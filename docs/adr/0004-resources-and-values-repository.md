@@ -11,7 +11,6 @@ This ADR describes the architecture. The decisions behind it have their own ADRs
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | [0005 Writes through `commitAndPush`](0005-writes-through-commit-and-push.md) | How one write becomes one commit, when checks run, how Root's FileStore is updated, the API lock |
 | [0006 Resource structure](0006-resource-structure.md)                         | One resource per resource type, `TeamResources` with rules, when to subclass, names              |
-| [0007 Wiring and the editor](0007-wiring-and-editor.md)                       | `app.locals.resources` instead of a DI container, the editor passed explicitly                   |
 
 ## Context
 
@@ -32,7 +31,7 @@ Split `OtomiStack` into three layers:
 2. **Resources** hold the business rules, one per resource type, like network policies or teams. Team Resources share their common steps (create, update, delete, exists check) and only add their own rules.
 3. **Values** give access to the values repository. Reads come from the API's own clone, kept in memory. Each write gets its own temporary worktree, becomes one commit, and updates the clone once it is pushed.
 
-The resources are created once when the API starts, not per request.
+The resources are created once when the API starts, not per request. Every write takes the **editor** as its first parameter: the email of the user who made the change, read by the handler from `req.user` and used as the commit author.
 
 Terms (Values Repository, Root, Worktree, Team Resource, Service) follow the apl-api glossary.
 
@@ -128,7 +127,7 @@ flowchart TB
 
 ### Composition
 
-`initApp` is where the objects are wired. `createResources(values)` builds every resource and returns the `Resources` registry. This is manual dependency injection, see ADR 0007.
+`initApp` is where the objects are wired. `createResources(values)` builds every resource and returns the `Resources` registry. This is manual dependency injection, without a DI container: handlers are loaded per `operationId`, so a container would only be used to look things up, and tsyringe's decorator metadata doesn't work under `tsx`.
 
 ```mermaid
 classDiagram
@@ -313,4 +312,4 @@ For clients, routes and responses stay the same, except:
 ## Consequences
 
 - Root only learns about commits made outside the API (the operator, someone pushing to git) at the next periodic sync. Until then a create can pass the exists check and overwrite a resource that is already in git. This already happened with `OtomiStack`. Requesting a sync after a push that rebased onto foreign commits would shorten the window, but changes `src/git.ts` and is left for a separate decision.
-- The consequences of each decision are listed in ADRs 0005, 0006 and 0007.
+- The consequences of each decision are listed in ADRs 0005 and 0006.
