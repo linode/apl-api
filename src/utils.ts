@@ -1,20 +1,11 @@
 import $RefParser, { JSONSchema } from '@apidevtools/json-schema-ref-parser'
 import cleanDeep, { CleanOptions } from 'clean-deep'
-import Debug from 'debug'
 import { pathExists } from 'fs-extra'
 import { lstat, readdir, readFile, realpath } from 'fs/promises'
 import { isArray, isEmpty, memoize, mergeWith, omit } from 'lodash'
 import cloneDeep from 'lodash/cloneDeep'
 import { isAbsolute, join, relative, resolve } from 'path'
-import { Cluster, Dns } from 'src/otomi-models'
 import { parse, stringify } from 'yaml'
-import { cleanEnv, GIT_PASSWORD } from './validators'
-
-const debug = Debug('otomi:utils')
-
-const env = cleanEnv({
-  GIT_PASSWORD,
-})
 
 export function arrayToObject(array: [] = [], keyName = 'name', keyValue = 'value'): Record<string, unknown> {
   const obj = {}
@@ -144,47 +135,6 @@ export async function safeReadTextFile(baseDir: string, targetPath: string): Pro
   }
 
   return readFile(targetAbs, 'utf-8')
-}
-
-export function getServiceUrl({
-  domain,
-  name,
-  teamId,
-  cluster,
-  dns,
-  managedByKnative,
-}: {
-  domain?: string
-  name?: string
-  teamId?: string
-  cluster: Cluster
-  dns: Dns
-  managedByKnative: boolean
-}): {
-  subdomain: string
-  domain: string
-} {
-  const subdomain = managedByKnative ? `${name}-team-${teamId}` : `${name}-${teamId}`
-  if (!domain) {
-    // Fallback mechanism for exposed service that does not have its public url specified in values
-    return {
-      subdomain,
-      domain: cluster!.domainSuffix || '',
-    }
-  }
-
-  const zones = [`${cluster!.domainSuffix}`, ...(dns?.zones || [])]
-  // Sort by length descending
-  zones.sort((a, b) => b.length - a.length)
-  for (let i = 0; i < zones.length; i += 1) {
-    if (domain.endsWith(zones[i])) {
-      const subdomainLength = domain.length - zones[i].length - 1
-      return { subdomain: domain.substring(0, subdomainLength), domain: zones[i] }
-    }
-  }
-
-  // Custom domain that is not visible in clusters.yaml values
-  return { subdomain: '', domain }
 }
 
 export function removeBlankAttributes(obj: Record<string, unknown>, options?: CleanOptions): Record<string, unknown> {

@@ -105,7 +105,7 @@ describeStress('git under concurrent writes', () => {
         logged.push({ where, message: firstLine(e) })
       })
 
-    // One API write request, as doDeployment does it. Every round edits the same file per team again,
+    // One API write request, as commitAndPush does it. Every round edits the same file per team again,
     // so a session that starts from a stale commit would conflict on the rebase.
     const request = async (round: number, team: string) => {
       const id = `r${round}-${team}`

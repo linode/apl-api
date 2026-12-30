@@ -426,19 +426,6 @@ export async function getSealedSecretsKeys(): Promise<any> {
   }
 }
 
-export async function getTeamSecretsFromK8s(namespace: string) {
-  const kc = new KubeConfig()
-  kc.loadFromDefault()
-  const k8sApi = kc.makeApiClient(CoreV1Api)
-  try {
-    const res: any = await k8sApi.listNamespacedSecret({ namespace })
-    const secrets = res.items.map((item) => item.metadata.name)
-    return secrets
-  } catch (error) {
-    debug(`Failed to get team secrets from k8s for ${namespace}.`)
-  }
-}
-
 let _k8sReachable: boolean | null = null
 
 export async function isK8sReachable(): Promise<boolean> {
