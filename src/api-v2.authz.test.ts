@@ -3,12 +3,11 @@ import { mockDeep } from 'jest-mock-extended'
 import { initApp, loadSpec } from 'src/app'
 import { BadRequestError } from 'src/error'
 import getToken from 'src/fixtures/jwt'
-import OtomiStack from 'src/otomi-stack'
+import { Root } from 'src/values/root'
 import request from 'supertest'
 import TestAgent from 'supertest/lib/agent'
 import { FileStore } from './fileStore/file-store'
 import { Git } from './git'
-import { getSessionStack } from './middleware'
 import { AplKind, SealedSecretManifestResponse } from './otomi-models'
 import { Resources } from './resources'
 import { TeamResource } from './resources/team-resources'
@@ -207,15 +206,15 @@ beforeAll(async () => {
 describe('API V2 authz tests', () => {
   let app: Express
   const usersResource = () => (app.locals.resources as Resources).users
-  let otomiStack: OtomiStack
+  let otomiStack: Root
   let agent: TestAgent
 
   beforeAll(async () => {
-    // Get real OtomiStack instance (needed for internal state)
-    const _otomiStack = await getSessionStack()
+    // A real Root with an in-memory FileStore; git is mocked
+    const _otomiStack = new Root()
     _otomiStack.git = mockDeep<Git>()
     _otomiStack.fileStore = new FileStore()
-    otomiStack = _otomiStack as jest.Mocked<OtomiStack>
+    otomiStack = _otomiStack as jest.Mocked<Root>
 
     // Mock methods that need custom behavior
     otomiStack.fileStore.set('env/teams/team1/settings.yaml', {
@@ -258,34 +257,9 @@ describe('API V2 authz tests', () => {
   })
 
   beforeEach(() => {
-    // Auto-mock all V2 API methods to prevent real execution
-    const v2Methods = [
-      // Teams
-      'getAplTeam',
-      // API status
-      'getApiStatus',
-    ]
-
     // Reset locked state so a prior git migration test does not bleed into subsequent tests
     otomiStack.locked = false
 
-    // Mock all methods with default return values
-    v2Methods.forEach((method) => {
-      if (typeof (otomiStack as any)[method] === 'function') {
-        jest.spyOn(otomiStack as any, method).mockImplementation(() => {
-          // Return appropriate mock based on method name
-          if (method.startsWith('getAll') || method.startsWith('getTeam') || method.includes('Agents')) {
-            return []
-          } else if (method.startsWith('delete') || method.startsWith('edit')) {
-            return Promise.resolve()
-          } else {
-            return Promise.resolve({})
-          }
-        })
-      }
-    })
-
-    jest.spyOn(otomiStack, 'getApiStatus').mockReturnValue({ locked: false })
     jest.spyOn(usersResource(), 'logout').mockResolvedValue(undefined)
     jest.spyOn(usersResource(), 'resetOwnPassword').mockResolvedValue(undefined)
 
@@ -350,11 +324,7 @@ describe('API V2 authz tests', () => {
     jest.spyOn(teams, 'replace').mockResolvedValue(team1 as any)
     jest.spyOn(teams, 'patch').mockResolvedValue(team1 as any)
     jest.spyOn(teams, 'delete').mockResolvedValue(undefined)
-    jest.spyOn(otomiStack, 'getAplTeam').mockImplementation((teamId: string) => {
-      if (teamId === 'team1') return team1 as any
-      if (teamId === 'team2') return team2 as any
-      throw new Error(`Team ${teamId} not found`)
-    })
+    jest.spyOn(teams, 'selfServiceFlags').mockImplementation((teamId) => ({ team1, team2 })[teamId]?.spec.selfService)
   })
 
   describe('V2 Team Endpoints', () => {
