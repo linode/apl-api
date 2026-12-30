@@ -400,6 +400,11 @@ describe('session middleware', () => {
     it.each([
       '/v2/teams',
       '/v2/teams/demo',
+      '/v1/users',
+      '/v1/users/uuid-1',
+      '/v1/teams/demo/users',
+      '/v2/user/logout',
+      '/v2/user/reset-password',
       '/v2/teams/demo/netpols',
       '/v2/teams/demo/netpols/web',
       '/v2/teams/demo/NETPOLS',

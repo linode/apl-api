@@ -88,9 +88,12 @@ export const cleanSession = async (sessionId: string): Promise<void> => {
   delete sessions[sessionId]
 }
 
-// These routes open their own worktree through the ValuesRepository; the list goes away with OtomiStack, see docs/adr/0004
+// These routes write without a session OtomiStack; the list goes away with OtomiStack, see docs/adr/0004
 const migratedPaths = [
   /^\/v2\/teams(\/[^/]+)?$/i,
+  /^\/v1\/users(\/[^/]+)?$/i,
+  /^\/v1\/teams\/[^/]+\/users$/i,
+  /^\/v2\/user\/(logout|reset-password)$/i,
   /^\/v2\/(netpols|services|builds|policies|coderepos|workloads|sealedsecrets)$/i,
   /^\/v2\/teams\/[^/]+\/(netpols|services|builds|policies|coderepos|workloads|sealedsecrets)(\/|$)/i,
 ]

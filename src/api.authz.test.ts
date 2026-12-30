@@ -10,6 +10,7 @@ import { FileStore } from './fileStore/file-store'
 import { Git } from './git'
 import { getSessionStack } from './middleware'
 import { App } from './otomi-models'
+import { Resources } from './resources'
 import * as getValuesSchemaModule from './utils'
 
 const platformAdminToken = getToken(['platform-admin'])
@@ -70,6 +71,7 @@ beforeAll(async () => {
 
 describe('API authz tests', () => {
   let app: Express
+  const usersResource = () => (app.locals.resources as Resources).users
   let otomiStack: OtomiStack
   let agent: TestAgent
 
@@ -211,7 +213,7 @@ describe('API authz tests', () => {
     }
 
     test('platform admin can create platform admin users', async () => {
-      jest.spyOn(otomiStack, 'createUser').mockResolvedValue({
+      jest.spyOn(usersResource(), 'create').mockResolvedValue({
         ...mockUser,
         isPlatformAdmin: true,
         isTeamAdmin: false,
@@ -224,7 +226,7 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can create team admin users', async () => {
-      jest.spyOn(otomiStack, 'createUser').mockResolvedValue({
+      jest.spyOn(usersResource(), 'create').mockResolvedValue({
         ...mockUser,
         isPlatformAdmin: false,
         isTeamAdmin: true,
@@ -238,7 +240,7 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can create team member users', async () => {
-      jest.spyOn(otomiStack, 'createUser').mockResolvedValue(mockUser as any)
+      jest.spyOn(usersResource(), 'create').mockResolvedValue(mockUser as any)
 
       await agent
         .post('/v1/users')
@@ -248,12 +250,12 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can get all users', async () => {
-      jest.spyOn(otomiStack, 'getAllUsers').mockResolvedValue([mockUser] as any)
+      jest.spyOn(usersResource(), 'list').mockResolvedValue([mockUser] as any)
       await agent.get('/v1/users').set('Authorization', `Bearer ${platformAdminToken}`).expect(200)
     })
 
     test('platform admin can update users', async () => {
-      jest.spyOn(otomiStack, 'editUser').mockResolvedValue(mockUser as any)
+      jest.spyOn(usersResource(), 'edit').mockResolvedValue(mockUser as any)
 
       await agent
         .put('/v1/users/6383AB9D-3C42-4650-B8D8-4E58D0E97FEE')
@@ -263,7 +265,7 @@ describe('API authz tests', () => {
     })
 
     test('platform admin can delete users', async () => {
-      jest.spyOn(otomiStack, 'deleteUser').mockResolvedValue({} as any)
+      jest.spyOn(usersResource(), 'delete').mockResolvedValue({} as any)
 
       await agent
         .delete('/v1/users/6383AB9D-3C42-4650-B8D8-4E58D0E97FEE')
@@ -289,12 +291,12 @@ describe('API authz tests', () => {
     })
 
     test('team admin can get all users with basic info', async () => {
-      jest.spyOn(otomiStack, 'getAllUsers').mockResolvedValue([mockUser] as any)
+      jest.spyOn(usersResource(), 'list').mockResolvedValue([mockUser] as any)
       await agent.get('/v1/users').set('Authorization', `Bearer ${teamAdminToken}`).expect(200)
     })
 
     test('team admin can update all users teams field', async () => {
-      jest.spyOn(otomiStack, 'editTeamUsers').mockResolvedValue([{ id: 'user1', teams: ['team1'] }] as any)
+      jest.spyOn(usersResource(), 'editTeamUsers').mockResolvedValue([{ id: 'user1', teams: ['team1'] }] as any)
 
       await agent
         .put(`/v1/teams/${teamId}/users`)

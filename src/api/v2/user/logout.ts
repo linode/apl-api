@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:user:logout')
 
@@ -10,6 +11,6 @@ const debug = Debug('otomi:api:v2:user:logout')
  */
 export const logout = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   debug(`logout(${req.user.sub})`)
-  await req.otomi.logout(req.user)
+  await resources(req).users.logout(req.user)
   res.status(204).end()
 }
