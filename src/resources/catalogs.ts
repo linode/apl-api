@@ -104,8 +104,8 @@ export class Catalogs {
   private async fetchCharts(spec: CatalogSpec, forceRefresh = false): Promise<any[]> {
     const { repositoryUrl, branch, name, chartsPath } = spec
     const cacheDir = `${env.CATALOG_CACHE_PATH}/${encodeURIComponent(name)}/${encodeURIComponent(branch)}`
-    const gitea = this.values.getPlatformResource('AplApp', 'gitea')?.spec
-    const cluster = this.values.getPlatformResources('AplCluster')[0]?.spec
+    const gitea = this.values.getAppValues('gitea')
+    const cluster = this.values.getSetting('cluster')
     try {
       const { catalog } = await fetchWorkloadCatalog(
         repositoryUrl,

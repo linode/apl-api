@@ -22,7 +22,7 @@ import { apiRateLimiter, authRateLimiter } from 'src/middleware/rate-limit'
 import { setMockIdx } from 'src/mocks'
 import { AplResponseObject, OpenAPIDoc, Schema, SealedSecretManifestResponse } from 'src/otomi-models'
 import { default as OtomiStack } from 'src/otomi-stack'
-import { createResources } from 'src/resources'
+import { createResources, Resources } from 'src/resources'
 import { Catalogs } from 'src/resources/catalogs'
 import { getSanitizedErrorMessage, getValuesSchema } from 'src/utils'
 import {
@@ -66,17 +66,17 @@ const checkAgainstGit = async () => {
   }
 }
 
-const resourceStatus = async (errorSet) => {
+const resourceStatus = async ({ workloads, builds, aplServices, sealedSecrets }: Resources, errorSet) => {
   const otomiStack = await getSessionStack()
   if (!otomiStack.isLoaded) {
     debug('Values are not loaded yet')
     return
   }
   const resources: Record<string, (AplResponseObject | SealedSecretManifestResponse)[]> = {
-    workloads: otomiStack.getAllAplWorkloads(),
-    builds: otomiStack.getAllAplBuilds(),
-    services: otomiStack.getAllAplServices(),
-    secrets: otomiStack.getAllAplSealedSecrets(),
+    workloads: workloads.listAll(),
+    builds: builds.listAll(),
+    services: aplServices.listAll(),
+    secrets: sealedSecrets.listAll(),
   }
   const statusFunctions = {
     workloads: getWorkloadStatus,
@@ -258,7 +258,7 @@ export async function initApp(inOtomiStack?: OtomiStack) {
     const errorSet = new Set()
     setInterval(async function () {
       try {
-        await resourceStatus(errorSet)
+        await resourceStatus(resources, errorSet)
       } catch (e) {
         debug(e)
       }

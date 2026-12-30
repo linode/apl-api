@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:testRepoConnect')
 
@@ -14,7 +15,7 @@ export const getTestRepoConnect = async (req: OpenApiRequestExt, res: Response):
   const { teamId } = req.params as { teamId: string }
   const { url, secretName } = req.query as { url: string; secretName?: string }
 
-  const result = await req.otomi.getTestRepoConnect(url, teamId, secretName || '')
+  const result = await resources(req).codeRepos.testConnection(teamId, url, secretName || '')
 
   res.json(result)
 }

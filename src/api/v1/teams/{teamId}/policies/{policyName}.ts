@@ -12,7 +12,7 @@ const debug = Debug('otomi:api:v1:teams:policies')
 export const getPolicy = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId, policyName } = req.params
   debug(`getPolicy(${policyName})`)
-  const data = req.otomi.getPolicy(teamId, policyName)
+  const data = resources(req).policies.get(teamId, policyName).spec
   res.json(data)
 }
 
@@ -23,10 +23,5 @@ export const getPolicy = (req: OpenApiRequestExt, res: Response): void => {
 export const editPolicy = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, policyName } = req.params
   debug(`editPolicy(${policyName})`)
-  const policy = await resources(req).policies.replace(req.user.email, teamId, policyName, {
-    kind: 'AplTeamPolicy',
-    metadata: { name: policyName },
-    spec: req.body as Policy,
-  })
-  res.json(policy.spec)
+  res.json(await resources(req).policies.replaceSpec(req.user.email, teamId, policyName, req.body as Policy))
 }

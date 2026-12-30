@@ -1,6 +1,7 @@
 import Debug from 'debug'
 import { Response } from 'express'
 import { OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:internalRepoUrls')
 
@@ -13,6 +14,6 @@ export const getInternalRepoUrls = async (req: OpenApiRequestExt, res: Response)
 
   debug(`getInternalRepoUrls ${teamId}`)
 
-  const v = await req.otomi.getInternalRepoUrls(teamId)
+  const v = await resources(req).codeRepos.internalUrls(teamId)
   res.json(v)
 }
