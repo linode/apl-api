@@ -405,6 +405,7 @@ describe('session middleware', () => {
       '/v2/teams/demo/builds/app',
       '/v2/teams/demo/policies/allowed-image-repositories',
       '/v2/teams/demo/coderepos/app',
+      '/v2/teams/demo/workloads/app',
     ])('does not create a session for %s', async (path) => {
       const next = await runOn(path)
 

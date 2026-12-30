@@ -2,6 +2,7 @@ import Debug from 'debug'
 import { Response } from 'express'
 import { ensureStatus } from 'src/api/response-utils'
 import { AplWorkloadRequest, DeepPartial, OpenApiRequestExt } from 'src/otomi-models'
+import { resources } from 'src/resources'
 
 const debug = Debug('otomi:api:v2:teams:workloads')
 
@@ -12,7 +13,7 @@ const debug = Debug('otomi:api:v2:teams:workloads')
 export const getAplWorkload = (req: OpenApiRequestExt, res: Response): void => {
   const { teamId, workloadName } = req.params
   debug(`getWorkload(${workloadName})`)
-  const data = req.otomi.getAplWorkload(teamId, workloadName)
+  const data = resources(req).workloads.get(teamId, workloadName)
   res.json(ensureStatus(data))
 }
 
@@ -23,7 +24,12 @@ export const getAplWorkload = (req: OpenApiRequestExt, res: Response): void => {
 export const editAplWorkload = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, workloadName } = req.params
   debug(`editWorkload(${workloadName})`)
-  const data = await req.otomi.editAplWorkload(teamId, workloadName, req.body as AplWorkloadRequest)
+  const data = await resources(req).workloads.replace(
+    req.user.email,
+    teamId,
+    workloadName,
+    req.body as AplWorkloadRequest,
+  )
   res.json(ensureStatus(data))
 }
 
@@ -34,7 +40,12 @@ export const editAplWorkload = async (req: OpenApiRequestExt, res: Response): Pr
 export const patchAplWorkload = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, workloadName } = req.params
   debug(`editWorkload(${workloadName}, patch)`)
-  const data = await req.otomi.editAplWorkload(teamId, workloadName, req.body as DeepPartial<AplWorkloadRequest>, true)
+  const data = await resources(req).workloads.patch(
+    req.user.email,
+    teamId,
+    workloadName,
+    req.body as DeepPartial<AplWorkloadRequest>,
+  )
   res.json(ensureStatus(data))
 }
 
@@ -45,6 +56,6 @@ export const patchAplWorkload = async (req: OpenApiRequestExt, res: Response): P
 export const deleteAplWorkload = async (req: OpenApiRequestExt, res: Response): Promise<void> => {
   const { teamId, workloadName } = req.params
   debug(`deleteWorkload(${workloadName})`)
-  await req.otomi.deleteAplWorkload(teamId, workloadName)
+  await resources(req).workloads.delete(req.user.email, teamId, workloadName)
   res.status(200).end()
 }

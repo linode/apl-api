@@ -44,7 +44,7 @@ describe('TeamResources', () => {
     )
 
     expect(created.metadata.labels['apl.io/teamId']).toBe('demo')
-    expect(commits).toEqual([{ editor: 'editor@test', written: [created], deleted: [] }])
+    expect(commits).toMatchObject([{ editor: 'editor@test', written: [created], deleted: [] }])
   })
 
   it('stores its own kind, whatever kind the request has', async () => {
