@@ -264,20 +264,9 @@ describe('API V2 authz tests', () => {
     const v2Methods = [
       // Teams
       'getAplTeam',
-      // Catalogs
-      'getAllAplCatalogs',
-      'createAplCatalog',
-      'getAplCatalog',
-      'editAplCatalog',
-      'deleteAplCatalog',
-      'getAplCatalogCharts',
-      'getAplCatalogChart',
-      'refreshBYOCatalogCache',
       // CloudTTY
       'connectCloudtty',
       'deleteCloudtty',
-      // Git migration
-      'migrateGitSettings',
       // API status
       'getApiStatus',
     ]
@@ -305,13 +294,16 @@ describe('API V2 authz tests', () => {
     jest.spyOn(usersResource(), 'logout').mockResolvedValue(undefined)
     jest.spyOn(usersResource(), 'resetOwnPassword').mockResolvedValue(undefined)
 
-    jest.spyOn(otomiStack, 'createAplCatalog').mockResolvedValue(mockCatalogResource as any)
-    jest.spyOn(otomiStack, 'getAplCatalog').mockReturnValue(mockCatalogResource as any)
-    jest.spyOn(otomiStack, 'editAplCatalog').mockResolvedValue(mockCatalogResource as any)
-    jest.spyOn(otomiStack, 'getAllAplCatalogs').mockReturnValue([mockCatalogResource] as any)
-    jest.spyOn(otomiStack, 'getAplCatalogCharts').mockResolvedValue([] as any)
-    jest.spyOn(otomiStack, 'getAplCatalogChart').mockResolvedValue({} as any)
-    jest.spyOn(otomiStack, 'refreshBYOCatalogCache').mockResolvedValue(undefined)
+    const { catalogs } = app.locals.resources as Resources
+    jest.spyOn(catalogs, 'create').mockResolvedValue(mockCatalogResource as any)
+    jest.spyOn(catalogs, 'get').mockReturnValue(mockCatalogResource as any)
+    jest.spyOn(catalogs, 'replace').mockResolvedValue(mockCatalogResource as any)
+    jest.spyOn(catalogs, 'patch').mockResolvedValue(mockCatalogResource as any)
+    jest.spyOn(catalogs, 'delete').mockResolvedValue(undefined)
+    jest.spyOn(catalogs, 'list').mockReturnValue([mockCatalogResource] as any)
+    jest.spyOn(catalogs, 'charts').mockResolvedValue([] as any)
+    jest.spyOn(catalogs, 'chart').mockResolvedValue({} as any)
+    jest.spyOn(catalogs, 'refreshCache').mockResolvedValue(undefined)
 
     // Namespace-scoped sealed secrets (operator-owned + arbitrary namespace routes)
     const { namespaceSealedSecrets } = app.locals.resources as Resources
@@ -341,7 +333,10 @@ describe('API V2 authz tests', () => {
     mockResource(sealedSecrets, mockSealedSecretResource)
     mockResource(workloads, mockWorkloadResource)
 
-    jest.spyOn(otomiStack, 'getGitSettings').mockResolvedValue({
+    const { settings } = app.locals.resources as Resources
+    jest.spyOn(settings, 'testGitRemote').mockResolvedValue(false)
+    jest.spyOn(settings, 'migrateGit').mockResolvedValue(undefined)
+    jest.spyOn(settings, 'gitSettings').mockResolvedValue({
       repoUrl: 'https://github.com/example/repo.git',
       username: 'user',
       email: 'admin@example.com',

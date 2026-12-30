@@ -1,8 +1,13 @@
 import { cloneDeep } from 'lodash'
 import { APL_SECRETS_NAMESPACE } from 'src/constants'
-import { NotExistError } from 'src/error'
+import { BadRequestError, NotExistError } from 'src/error'
 import { getSettingsFileMaps } from 'src/fileStore/file-map'
-import { buildPlatformObject, SealedSecretManifestResponse, Settings as SettingsData } from 'src/otomi-models'
+import {
+  buildPlatformObject,
+  GitConfig,
+  SealedSecretManifestResponse,
+  Settings as SettingsData,
+} from 'src/otomi-models'
 import { arrayToObject, getValuesSchema, removeBlankAttributes } from 'src/utils'
 import {
   encryptAndMergeSecrets,
@@ -12,9 +17,11 @@ import {
   removeSettingsSecrets,
   sealedSecretManifest,
 } from 'src/utils/sealedSecretUtils'
+import { readGitSettings, storeGitConfig } from 'src/values/git-config'
 import { ValuesRepository } from 'src/values/values-repository'
 
 const secretsKind = 'AplNamespaceSealedSecret'
+const INTERNAL_GIT_SERVER = 'git-server.git-server.svc.cluster.local'
 
 function settingKind(settingId: string) {
   const fileMap = getSettingsFileMaps('').get(settingId)
@@ -60,6 +67,34 @@ export class Settings {
       await worktree.writeInNamespace(secretsKind, APL_SECRETS_NAMESPACE, manifest as never)
     })
     return { [settingId]: removeBlankAttributes(setting) }
+  }
+
+  async gitSettings(): Promise<Partial<GitConfig>> {
+    return readGitSettings()
+  }
+
+  /** Throws when the remote can't be reached; true when its branch already exists. */
+  async testGitRemote(gitConfig: GitConfig): Promise<boolean> {
+    return this.values.testRemote(gitConfig)
+  }
+
+  /**
+   * Moves the Values Repository to another repository or branch, which must be empty: the current
+   * history is pushed there and Root clones it again. Credentials or identity alone are only stored.
+   */
+  async migrateGit(editor: string, gitConfig: GitConfig, remoteHasContent: boolean): Promise<void> {
+    const { repoUrl, branch } = this.values.gitConfig
+    if (repoUrl !== gitConfig.repoUrl || branch !== gitConfig.branch) {
+      if (remoteHasContent) throw new BadRequestError(`Branch ${gitConfig.branch} in repository is not empty`)
+      await this.values.commitToNewRemote(editor, gitConfig, async (worktree) => {
+        // An external repository replaces the internal git-server
+        if (gitConfig.repoUrl.includes(INTERNAL_GIT_SERVER)) return
+        const gitServer = this.values.getPlatformResource('AplApp', 'git-server')
+        if (gitServer && gitServer.spec?.enabled !== false)
+          await worktree.write(buildPlatformObject('AplApp', 'git-server', { ...gitServer.spec, enabled: false }))
+      })
+    }
+    await this.values.useGitConfig(await storeGitConfig(gitConfig))
   }
 
   /** Sealing reads the cluster's key, so it happens before the commit. Values that are still the stored ciphertext are left out. */

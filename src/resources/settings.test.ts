@@ -1,6 +1,6 @@
-import { NotExistError } from 'src/error'
+import { BadRequestError, NotExistError } from 'src/error'
 import { FileStore } from 'src/fileStore/file-store'
-import { Settings as SettingsData } from 'src/otomi-models'
+import { AplObject, buildPlatformObject, GitConfig, Settings as SettingsData } from 'src/otomi-models'
 import { encryptAndMergeSecrets, sealedSecretManifest } from 'src/utils/sealedSecretUtils'
 import { fakeValues } from './fake-values'
 import { Settings } from './settings'
@@ -20,6 +20,8 @@ jest.mock('src/utils/sealedSecretUtils', () => ({
     Object.fromEntries(Object.entries(changed).map(([key, value]) => [key, `Ag-${value}`])),
   ),
 }))
+
+jest.mock('src/values/git-config', () => ({ storeGitConfig: jest.fn(async (gitConfig) => gitConfig) }))
 
 const user = 'editor@test'
 const secretsPath = 'env/manifests/namespaces/apl-secrets/sealedsecrets/obj-secrets.yaml'
@@ -90,5 +92,72 @@ describe('Settings', () => {
   it('rejects an unknown setting without committing', async () => {
     await expect(settings.edit(user, 'nope', {} as SettingsData)).rejects.toThrow(NotExistError)
     expect(commits).toHaveLength(0)
+  })
+})
+
+describe('Settings.migrateGit', () => {
+  const current: GitConfig = {
+    repoUrl: 'https://old.example/repo.git',
+    branch: 'main',
+    username: 'user',
+    password: 'pass',
+    email: 'old@example.com',
+  }
+  let written: AplObject[]
+  let commitToNewRemote: jest.Mock
+  let useGitConfig: jest.Mock
+  let settings: Settings
+
+  beforeEach(() => {
+    const fileStore = new FileStore()
+    fileStore.setPlatformResource(buildPlatformObject('AplApp', 'git-server', { enabled: true }))
+    written = []
+    commitToNewRemote = jest.fn(async (editor, gitConfig, write) =>
+      write({ write: async (resource: AplObject) => void written.push(resource) }),
+    )
+    useGitConfig = jest.fn()
+    const { values } = fakeValues(fileStore)
+    settings = new Settings({ ...values, gitConfig: current, commitToNewRemote, useGitConfig } as never)
+  })
+
+  it.each([
+    ['repository', { repoUrl: 'https://new.example/repo.git' }],
+    ['branch', { branch: 'new-branch' }],
+  ])('pushes to an empty new %s and switches Root to it', async (_case, change) => {
+    const target = { ...current, ...change }
+
+    await settings.migrateGit(user, target, false)
+
+    expect(commitToNewRemote).toHaveBeenCalledWith(user, target, expect.any(Function))
+    expect(written).toEqual([buildPlatformObject('AplApp', 'git-server', { enabled: false })])
+    expect(useGitConfig).toHaveBeenCalledWith(target)
+  })
+
+  it('keeps the git-server app when moving to the internal git-server', async () => {
+    await settings.migrateGit(
+      user,
+      { ...current, repoUrl: 'http://git-server.git-server.svc.cluster.local/values.git' },
+      false,
+    )
+
+    expect(written).toEqual([])
+  })
+
+  it('rejects a new repository that already has the branch', async () => {
+    await expect(
+      settings.migrateGit(user, { ...current, repoUrl: 'https://new.example/repo.git' }, true),
+    ).rejects.toThrow(new BadRequestError('Branch main in repository is not empty'))
+
+    expect(commitToNewRemote).not.toHaveBeenCalled()
+    expect(useGitConfig).not.toHaveBeenCalled()
+  })
+
+  it('only stores the config when just the credentials change', async () => {
+    const target = { ...current, username: 'new-user', password: 'new-pass' }
+
+    await settings.migrateGit(user, target, false)
+
+    expect(commitToNewRemote).not.toHaveBeenCalled()
+    expect(useGitConfig).toHaveBeenCalledWith(target)
   })
 })

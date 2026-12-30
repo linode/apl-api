@@ -22,6 +22,8 @@ export function fakeValues(fileStore: FileStore) {
     getTeamResource: (kind, teamId, name) => fileStore.getTeamResource(kind, teamId, name),
     getTeamResources: (kind, teamId) => Array.from(fileStore.getTeamResourcesByKindAndTeamId(kind, teamId).values()),
     getTeamIds: () => fileStore.getTeamIds(),
+    getPlatformResource: (kind, name) => fileStore.getPlatformResource(kind, name),
+    getPlatformResources: (kind) => Array.from(fileStore.getPlatformResourcesByKind(kind).values()),
     getNamespaceResource: (kind, namespace, name) => fileStore.getNamespaceResource(kind, name, namespace),
     getNamespaceResources: (kind, namespace) =>
       Array.from(fileStore.getNamespaceResourcesByKind(kind, namespace).values()),

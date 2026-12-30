@@ -23,6 +23,7 @@ import { setMockIdx } from 'src/mocks'
 import { AplResponseObject, OpenAPIDoc, Schema, SealedSecretManifestResponse } from 'src/otomi-models'
 import { default as OtomiStack } from 'src/otomi-stack'
 import { createResources } from 'src/resources'
+import { Catalogs } from 'src/resources/catalogs'
 import { getSanitizedErrorMessage, getValuesSchema } from 'src/utils'
 import {
   API_VALIDATE_RESPONSE,
@@ -128,7 +129,7 @@ export const getAppList = (): string[] => {
 let isCatalogRefreshRunning = false
 let catalogRefreshInterval: ReturnType<typeof setInterval> | undefined
 
-export const cloneCatalogRepositories = async (): Promise<void> => {
+const cloneCatalogRepositories = async (catalogs: Catalogs): Promise<void> => {
   if (isCatalogRefreshRunning) {
     debug('Catalog cache refresh is already running, skipping scheduled run')
     return
@@ -136,8 +137,7 @@ export const cloneCatalogRepositories = async (): Promise<void> => {
 
   isCatalogRefreshRunning = true
   try {
-    const otomiStack = await getSessionStack()
-    await otomiStack.refreshBYOCatalogCache()
+    await catalogs.refreshCache()
   } finally {
     isCatalogRefreshRunning = false
   }
@@ -203,7 +203,8 @@ export async function initApp(inOtomiStack?: OtomiStack) {
   }
   // Store authz in app.locals so handlers can access it
   app.locals.authz = authz
-  app.locals.resources = createResources(new ValuesRepository(inOtomiStack ?? (await getSessionStack())))
+  const resources = createResources(new ValuesRepository(inOtomiStack ?? (await getSessionStack())))
+  app.locals.resources = resources
   let server: Server | undefined
   if (!inOtomiStack && !env.isTest) {
     // This prevents JWT verification failures during startup
@@ -225,11 +226,11 @@ export async function initApp(inOtomiStack?: OtomiStack) {
         void (async () => {
           const sessionStack = await getSessionStack()
           await sessionStack.initGit()
-          void cloneCatalogRepositories()
+          void cloneCatalogRepositories(resources.catalogs)
 
           if (!catalogRefreshInterval) {
             catalogRefreshInterval = setInterval(() => {
-              void cloneCatalogRepositories().catch((e) => {
+              void cloneCatalogRepositories(resources.catalogs).catch((e) => {
                 debug(e)
               })
             }, env.CATALOG_CACHE_REFRESH_INTERVAL_MS)

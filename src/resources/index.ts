@@ -16,7 +16,9 @@ import {
   SealedSecretManifestResponse,
 } from 'src/otomi-models'
 import { ValuesRepository } from 'src/values/values-repository'
+import { Apps } from './apps'
 import { buildRules } from './builds'
+import { Catalogs } from './catalogs'
 import { CodeRepos } from './coderepos'
 import { netpolRules } from './netpols'
 import { NamespaceSealedSecrets } from './namespace-sealedsecrets'
@@ -29,8 +31,10 @@ import { Users } from './users'
 import { Workloads } from './workloads'
 
 export interface Resources {
+  apps: Apps
   aplServices: TeamResource<AplServiceRequest, AplServiceResponse>
   builds: TeamResource<AplBuildRequest, AplBuildResponse>
+  catalogs: Catalogs
   codeRepos: TeamResource<AplCodeRepoRequest, AplCodeRepoResponse>
   namespaceSealedSecrets: NamespaceSealedSecrets
   netpols: TeamResource<AplNetpolRequest, AplNetpolResponse>
@@ -44,6 +48,7 @@ export interface Resources {
 
 export function createResources(values: ValuesRepository): Resources {
   return {
+    apps: new Apps(values),
     aplServices: new TeamResources(values, 'AplTeamService', 'Service', serviceRules),
     builds: new TeamResources(
       values,
@@ -51,6 +56,7 @@ export function createResources(values: ValuesRepository): Resources {
       'Container image',
       buildRules((name) => values.isAppEnabled(name)),
     ),
+    catalogs: new Catalogs(values),
     codeRepos: new CodeRepos(values),
     namespaceSealedSecrets: new NamespaceSealedSecrets(values),
     netpols: new TeamResources(values, 'AplTeamNetworkControl', 'Network policy', netpolRules),
