@@ -11,6 +11,7 @@ import { Git } from './git'
 import { getSessionStack } from './middleware'
 import { AplKind, SealedSecretManifestResponse } from './otomi-models'
 import { Resources } from './resources'
+import { TeamResources } from './resources/team-resources'
 import * as getValuesSchemaModule from './utils'
 
 const platformAdminToken = getToken(['platform-admin'])
@@ -276,13 +277,6 @@ describe('API V2 authz tests', () => {
       'getAplCatalogCharts',
       'getAplCatalogChart',
       'refreshBYOCatalogCache',
-      // Services
-      'createAplService',
-      'getAplService',
-      'editAplService',
-      'deleteAplService',
-      'getAllAplServices',
-      'getTeamAplServices',
       // Workloads
       'createAplWorkload',
       'getAplWorkload',
@@ -304,18 +298,6 @@ describe('API V2 authz tests', () => {
       'deleteAplCodeRepo',
       'getAllAplCodeRepos',
       'getTeamAplCodeRepos',
-      // Builds
-      'createAplBuild',
-      'getAplBuild',
-      'editAplBuild',
-      'deleteAplBuild',
-      'getAllAplBuilds',
-      'getTeamAplBuilds',
-      // Policies
-      'getAplPolicy',
-      'editAplPolicy',
-      'getAllAplPolicies',
-      'getTeamAplPolicies',
       // CloudTTY
       'connectCloudtty',
       'deleteCloudtty',
@@ -349,11 +331,6 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'getApiStatus').mockReturnValue({ locked: false })
     jest.spyOn(otomiStack, 'logout').mockResolvedValue(undefined)
     jest.spyOn(otomiStack, 'resetOwnPassword').mockResolvedValue(undefined)
-    jest.spyOn(otomiStack, 'createAplService').mockResolvedValue(mockServiceResource as any)
-    jest.spyOn(otomiStack, 'getAplService').mockReturnValue(mockServiceResource as any)
-    jest.spyOn(otomiStack, 'editAplService').mockResolvedValue(mockServiceResource as any)
-    jest.spyOn(otomiStack, 'getAllAplServices').mockReturnValue([mockServiceResource] as any)
-    jest.spyOn(otomiStack, 'getTeamAplServices').mockReturnValue([mockServiceResource] as any)
 
     jest.spyOn(otomiStack, 'createAplCatalog').mockResolvedValue(mockCatalogResource as any)
     jest.spyOn(otomiStack, 'getAplCatalog').mockReturnValue(mockCatalogResource as any)
@@ -388,25 +365,21 @@ describe('API V2 authz tests', () => {
     jest.spyOn(otomiStack, 'getAllAplCodeRepos').mockReturnValue([mockCodeRepoResource] as any)
     jest.spyOn(otomiStack, 'getTeamAplCodeRepos').mockReturnValue([mockCodeRepoResource] as any)
 
-    jest.spyOn(otomiStack, 'createAplBuild').mockResolvedValue(mockBuildResource as any)
-    jest.spyOn(otomiStack, 'getAplBuild').mockReturnValue(mockBuildResource as any)
-    jest.spyOn(otomiStack, 'editAplBuild').mockResolvedValue(mockBuildResource as any)
-    jest.spyOn(otomiStack, 'getAllAplBuilds').mockReturnValue([mockBuildResource] as any)
-    jest.spyOn(otomiStack, 'getTeamAplBuilds').mockReturnValue([mockBuildResource] as any)
+    const { aplServices, builds, netpols, policies } = app.locals.resources as Resources
+    const mockResource = (resource: TeamResources<any, any>, mock: unknown) => {
+      jest.spyOn(resource, 'create').mockResolvedValue(mock)
+      jest.spyOn(resource, 'get').mockReturnValue(mock)
+      jest.spyOn(resource, 'replace').mockResolvedValue(mock)
+      jest.spyOn(resource, 'patch').mockResolvedValue(mock)
+      jest.spyOn(resource, 'delete').mockResolvedValue(undefined)
+      jest.spyOn(resource, 'listAll').mockReturnValue([mock])
+      jest.spyOn(resource, 'listForTeam').mockReturnValue([mock])
+    }
+    mockResource(aplServices, mockServiceResource)
+    mockResource(builds, mockBuildResource)
+    mockResource(netpols, mockNetpolResource)
+    mockResource(policies, mockPolicyResource)
 
-    const { netpols } = app.locals.resources as Resources
-    jest.spyOn(netpols, 'create').mockResolvedValue(mockNetpolResource as any)
-    jest.spyOn(netpols, 'get').mockReturnValue(mockNetpolResource as any)
-    jest.spyOn(netpols, 'replace').mockResolvedValue(mockNetpolResource as any)
-    jest.spyOn(netpols, 'patch').mockResolvedValue(mockNetpolResource as any)
-    jest.spyOn(netpols, 'delete').mockResolvedValue(undefined)
-    jest.spyOn(netpols, 'listAll').mockReturnValue([mockNetpolResource] as any)
-    jest.spyOn(netpols, 'listForTeam').mockReturnValue([mockNetpolResource] as any)
-
-    jest.spyOn(otomiStack, 'getAplPolicy').mockReturnValue(mockPolicyResource as any)
-    jest.spyOn(otomiStack, 'editAplPolicy').mockResolvedValue(mockPolicyResource as any)
-    jest.spyOn(otomiStack, 'getAllAplPolicies').mockReturnValue([mockPolicyResource] as any)
-    jest.spyOn(otomiStack, 'getTeamAplPolicies').mockReturnValue([mockPolicyResource] as any)
     jest.spyOn(otomiStack, 'createAplTeam').mockResolvedValue(mockTeam1Resource as any)
     jest.spyOn(otomiStack, 'editAplTeam').mockResolvedValue(mockTeam1Resource as any)
     jest.spyOn(otomiStack, 'getGitSettings').mockResolvedValue({
@@ -2153,8 +2126,6 @@ describe('API V2 authz tests', () => {
   })
 
   test('team member cannot create its own services when disabled', async () => {
-    jest.spyOn(otomiStack, 'createAplService').mockResolvedValue({} as any)
-
     await agent
       .post('/v2/teams/team2/services')
       .send({
